@@ -7,7 +7,7 @@ type Person={id:string;name:string;image:string|null;lastBody:string|null;lastAt
 type SearchPerson={id:string;name:string;email:string;image:string|null;about:string|null};
 type Group={id:number;name:string;description:string|null;createdAt:Date};
 type Message={id:number;body:string;fromMe:boolean;createdAt:string;read:boolean;edited?:boolean;deleted?:boolean;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;reactions?:{emoji:string;userId:string}[]};
-type GroupMessage={id:number;body:string;fromMe:boolean;senderName:string;createdAt:string;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null};
+type GroupMessage={id:number;body:string;fromMe:boolean;senderName:string;createdAt:string;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;edited?:boolean;deleted?:boolean;reactions?:{emoji:string;userId:string}[]};
 type Status={id:number;userId:string;name:string;text:string|null;mediaUrl?:string|null;mediaType?:string|null;own:boolean;createdAt:string;expiresAt:string};
 export default function ChatHome({me}:{me:{id:string;name:string;email:string}}){
  const [chats,setChats]=useState<Person[]>([]);const [groups,setGroups]=useState<Group[]>([]);
