@@ -19,11 +19,9 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - Light/dark theme switch and browser notification opt-in
 - Profile photo upload, registered-user search, group member management, block/report controls
 - Protected account settings for profile, password changes, blocked contacts, theme and notification permission
-- Registered-user search, profile text editing, user blocking and reporting
 - Email verification and password reset email delivery through Resend
-- Database models for message reactions and user profiles/status media (media upload flow still requires storage integration)
 - Responsive desktop/mobile chat interface
-- Message list refreshes every four seconds (polling; not WebSocket push yet)
+- SSE event delivery for messages, calls and signaling, with a periodic refresh fallback
 
 ## Stack
 - Next.js App Router + React
@@ -35,7 +33,7 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 1. Install Node.js 20 or newer.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env.local` and fill in the values.
-4. Run `npm run db:push` to create/update the PostgreSQL tables.
+4. Back up your PostgreSQL database, then run `npm run db:push` to add/update the application tables and columns. Review the generated schema changes before applying them to an existing production database.
 5. Run `npm run dev`.
 
 ## Required environment variables
@@ -53,7 +51,7 @@ Never commit real secrets or a populated .env file.
 2. In Firebase Console, open **Hosting & Serverless → App Hosting → Get started**.
 3. Connect GitHub and select `talkolalekan-ship-it/chat`.
 4. Set the app root directory to `/`, live branch to `main`, and enable automatic rollouts.
-5. Add the three environment variables above in the backend's Environment settings. Store `DATABASE_URL` and `BETTER_AUTH_SECRET` as secrets; set `BETTER_AUTH_URL` to the App Hosting URL after Firebase creates the backend.
+5. Add the required environment variables above in the backend's Environment settings. Store database credentials, Better Auth secret, Resend API key, Cloudinary API secret and TURN shared secret as secrets. Set `BETTER_AUTH_URL` to the App Hosting URL after Firebase creates the backend. TURN settings are optional but recommended for reliable calls.
 6. Create the backend and monitor its first build/rollout in Firebase Console.
 
 The app uses an external PostgreSQL database; Firebase App Hosting hosts the Next.js server. Database provisioning is a separate step. App Hosting's GitHub connection automatically builds new commits pushed to the selected branch.
