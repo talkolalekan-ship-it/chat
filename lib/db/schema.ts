@@ -101,3 +101,10 @@ export const userPresence = pgTable("user_presence", {
   userId: text("userId").notNull().unique().references(() => user.id, { onDelete: "cascade" }),
   lastSeen: timestamp("lastSeen").notNull().defaultNow()
 }, (t) => [index("user_presence_last_seen_idx").on(t.lastSeen)]);
+
+export const typingStates = pgTable("typing_states", {
+  id: serial("id").primaryKey(),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  recipientId: text("recipientId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow()
+}, (t) => [unique().on(t.userId,t.recipientId),index("typing_recipient_idx").on(t.recipientId,t.updatedAt)]);
