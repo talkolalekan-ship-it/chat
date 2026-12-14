@@ -1,9 +1,9 @@
 "use server";
 import { headers } from "next/headers";
-import { and, asc, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user } from "@/lib/db/schema";
+import { blockedUsers, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userReports } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -161,5 +161,39 @@ export async function publishMediaStatus(input:{url:string;mimeType:string;name:
   if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
   if(!(input.mimeType.startsWith("image/")||input.mimeType.startsWith("video/")))return {ok:false,error:"Statuses support images and videos only."};
   await db.insert(statuses).values({userId:me,mediaUrl:input.url,mediaType:input.mimeType.startsWith("video/")?"video":"image",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+24*60*60*1000)});
+  return {ok:true};
+}
+
+export async function searchUsers(queryInput:string) {
+  const me=await currentUser();const query=queryInput.trim().slice(0,80);
+  if(query.length<2)return [];
+  const blocked=await db.select({id:blockedUsers.blockedId}).from(blockedUsers).where(eq(blockedUsers.blockerId,me));
+  const blockedIds=blocked.map(x=>x.id);
+  const rows=await db.select({id:user.id,name:user.name,email:user.email,image:user.image,about:user.about})
+    .from(user).where(and(or(ilike(user.name,`%${query}%`),ilike(user.email,`%${query}%`)),blockedIds.length?undefined:undefined)).limit(30);
+  return rows.filter(person=>person.id!==me&&!blockedIds.includes(person.id));
+}
+export async function updateProfile(input:{name:string;about:string;image?:string|null}) {
+  const me=await currentUser();const name=input.name.trim().slice(0,80);const about=input.about.trim().slice(0,160);
+  if(name.length<2)return {ok:false,error:"Name must be at least 2 characters."};
+  let image:string|null|undefined=input.image;
+  if(image){try{const url=new URL(image);if(url.protocol!=="https:"||url.hostname!=="res.cloudinary.com")return {ok:false,error:"Profile photos must use approved media storage."}}catch{return {ok:false,error:"Invalid profile photo URL."}}}
+  await db.update(user).set({name,about,...(image!==undefined?{image}:{}),updatedAt:new Date()}).where(eq(user.id,me));
+  return {ok:true};
+}
+export async function blockUser(targetId:string) {
+  const me=await currentUser();if(!targetId||targetId===me)return {ok:false,error:"Invalid account."};
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.id,targetId)).limit(1);
+  if(!target)return {ok:false,error:"Account not found."};
+  await db.insert(blockedUsers).values({blockerId:me,blockedId:targetId}).onConflictDoNothing();
+  await db.delete(contacts).where(or(and(eq(contacts.userId,me),eq(contacts.contactUserId,targetId)),and(eq(contacts.userId,targetId),eq(contacts.contactUserId,me))));
+  return {ok:true};
+}
+export async function reportUser(targetId:string,reason:string,detailsInput:string) {
+  const me=await currentUser();const allowed=["spam","harassment","impersonation","inappropriate content","other"];
+  if(!targetId||targetId===me||!allowed.includes(reason))return {ok:false,error:"Choose a valid report reason."};
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.id,targetId)).limit(1);
+  if(!target)return {ok:false,error:"Account not found."};
+  await db.insert(userReports).values({reporterId:me,reportedUserId:targetId,reason,details:detailsInput.trim().slice(0,1000)||null});
   return {ok:true};
 }
