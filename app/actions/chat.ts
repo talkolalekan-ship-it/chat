@@ -1,7 +1,7 @@
 "use server";
 import { createHmac } from "node:crypto";
 import { headers } from "next/headers";
-import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userReports } from "@/lib/db/schema";
@@ -96,17 +96,17 @@ export async function sendGroupMessage(groupId:number, bodyInput:string) {
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
   return {ok:true};
 }
-export async function publishStatus(textInput:string) {
+export async function publishStatus(textInput:string,privacyInput:"everyone"|"contacts"="contacts") {
   const me=await currentUser(); const body=textInput.trim();
   if(!body || body.length>500) return {ok:false,error:"Status must be 1–500 characters."};
-  await db.insert(statuses).values({userId:me,text:body,mediaType:"text",expiresAt:new Date(Date.now()+24*60*60*1000)});
+  await db.insert(statuses).values({userId:me,text:body,privacy:privacyInput==="everyone"?"everyone":"contacts",mediaType:"text",expiresAt:new Date(Date.now()+24*60*60*1000)});
   return {ok:true};
 }
 export async function getStatuses() {
   const me=await currentUser();
   const rows=await db.select({id:statuses.id,userId:statuses.userId,name:user.name,text:statuses.text,mediaUrl:statuses.mediaUrl,mediaType:statuses.mediaType,createdAt:statuses.createdAt,expiresAt:statuses.expiresAt})
     .from(statuses).innerJoin(user,eq(user.id,statuses.userId))
-    .where(gt(statuses.expiresAt,new Date())).orderBy(desc(statuses.createdAt)).limit(200);
+    .where(and(gt(statuses.expiresAt,new Date()),or(eq(statuses.userId,me),eq(statuses.privacy,"everyone"),exists(db.select({id:contacts.id}).from(contacts).where(or(and(eq(contacts.userId,statuses.userId),eq(contacts.contactUserId,me)),and(eq(contacts.userId,me),eq(contacts.contactUserId,statuses.userId)))))))).orderBy(desc(statuses.createdAt)).limit(200);
   return rows.map(s=>({...s,own:s.userId===me,createdAt:s.createdAt.toISOString(),expiresAt:s.expiresAt.toISOString()}));
 }
 
@@ -164,7 +164,7 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
   }else return {ok:false,error:"Choose a conversation."};
   return {ok:true};
 }
-export async function publishMediaStatus(input:{url:string;mimeType:string;name:string;size:number}) {
+export async function publishMediaStatus(input:{url:string;mimeType:string;name:string;size:number;privacy?:"everyone"|"contacts"}) {
   const me=await currentUser();
   const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
   let parsed:URL;
@@ -172,7 +172,7 @@ export async function publishMediaStatus(input:{url:string;mimeType:string;name:
   if(!cloudName||parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com"||!parsed.pathname.startsWith(`/${cloudName}/`))return {ok:false,error:"Media URL is not trusted."};
   if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
   if(!(input.mimeType.startsWith("image/")||input.mimeType.startsWith("video/")))return {ok:false,error:"Statuses support images and videos only."};
-  await db.insert(statuses).values({userId:me,mediaUrl:input.url,mediaType:input.mimeType.startsWith("video/")?"video":"image",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+24*60*60*1000)});
+  await db.insert(statuses).values({userId:me,mediaUrl:input.url,mediaType:input.mimeType.startsWith("video/")?"video":"image",privacy:input.privacy==="everyone"?"everyone":"contacts",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+24*60*60*1000)});
   return {ok:true};
 }
 
