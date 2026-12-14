@@ -170,7 +170,7 @@ export async function searchUsers(queryInput:string) {
   const blocked=await db.select({id:blockedUsers.blockedId}).from(blockedUsers).where(eq(blockedUsers.blockerId,me));
   const blockedIds=blocked.map(x=>x.id);
   const rows=await db.select({id:user.id,name:user.name,email:user.email,image:user.image,about:user.about})
-    .from(user).where(and(or(ilike(user.name,`%${query}%`),ilike(user.email,`%${query}%`)),blockedIds.length?undefined:undefined)).limit(30);
+    .from(user).where(or(ilike(user.name,`%${query}%`),ilike(user.email,`%${query}%`))).limit(30);
   return rows.filter(person=>person.id!==me&&!blockedIds.includes(person.id));
 }
 export async function updateProfile(input:{name:string;about:string;image?:string|null}) {
