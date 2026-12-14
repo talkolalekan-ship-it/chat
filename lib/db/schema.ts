@@ -47,7 +47,7 @@ export const messages = pgTable("messages", {
   senderId: text("senderId").notNull().references(() => user.id, { onDelete: "cascade" }),
   recipientId: text("recipientId").references(() => user.id, { onDelete: "cascade" }),
   groupId: integer("groupId").references(() => chatGroups.id, { onDelete: "cascade" }),
-  body: text("body").notNull(), readAt: timestamp("readAt"), editedAt: timestamp("editedAt"), deletedAt: timestamp("deletedAt"), replyToId: integer("replyToId"),
+  body: text("body").notNull(), attachmentUrl: text("attachmentUrl"), attachmentType: text("attachmentType"), attachmentName: text("attachmentName"), attachmentSize: integer("attachmentSize"), readAt: timestamp("readAt"), editedAt: timestamp("editedAt"), deletedAt: timestamp("deletedAt"), replyToId: integer("replyToId"),
   createdAt: timestamp("createdAt").notNull().defaultNow()
 }, (t) => [index("messages_direct_idx").on(t.senderId, t.recipientId, t.createdAt), index("messages_group_idx").on(t.groupId, t.createdAt)]);
 export const messageReactions = pgTable("message_reactions", {
