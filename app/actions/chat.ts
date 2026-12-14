@@ -47,7 +47,8 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
   if(!recipient) return {ok:false,error:"That account was not found."};
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
-  if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}\n  await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
+  if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
+  await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
   return {ok:true};
 }
 export async function addContact(emailInput:string) {
@@ -94,7 +95,8 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return {ok:false,error:"You are not a member of this group."};
-  if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}\n  await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
+  if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}
+  await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
   return {ok:true};
 }
