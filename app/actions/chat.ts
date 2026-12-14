@@ -206,3 +206,31 @@ export async function reportUser(targetId:string,reason:string,detailsInput:stri
   await db.insert(userReports).values({reporterId:me,reportedUserId:targetId,reason,details:detailsInput.trim().slice(0,1000)||null});
   return {ok:true};
 }
+
+export async function getGroupMembers(groupId:number) {
+  const me=await currentUser();
+  const [mine]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
+  if(!mine)return [];
+  return db.select({userId:user.id,name:user.name,email:user.email,image:user.image,role:groupMembers.role})
+    .from(groupMembers).innerJoin(user,eq(user.id,groupMembers.userId)).where(eq(groupMembers.groupId,groupId)).orderBy(asc(groupMembers.joinedAt));
+}
+export async function manageGroupMember(input:{groupId:number;email:string;action:"add"|"remove"|"admin"|"member"}) {
+  const me=await currentUser();
+  const [group]=await db.select({createdBy:chatGroups.createdBy}).from(chatGroups).where(eq(chatGroups.id,input.groupId)).limit(1);
+  if(!group)return {ok:false,error:"Group not found."};
+  const [admin]=await db.select({role:groupMembers.role}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
+  if(!admin||admin.role!=="admin")return {ok:false,error:"Only group administrators can manage members."};
+  const email=input.email.trim().toLowerCase();
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.email,email)).limit(1);
+  if(!target)return {ok:false,error:"Registered user not found."};
+  if(input.action==="add"){
+    await db.insert(groupMembers).values({groupId:input.groupId,userId:target.id,role:"member"}).onConflictDoNothing();
+    return {ok:true};
+  }
+  if(target.id===group.createdBy&&input.action==="remove")return {ok:false,error:"The group creator cannot be removed."};
+  const [membership]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,target.id))).limit(1);
+  if(!membership)return {ok:false,error:"That person is not a group member."};
+  if(input.action==="remove")await db.delete(groupMembers).where(eq(groupMembers.id,membership.id));
+  else await db.update(groupMembers).set({role:input.action}).where(eq(groupMembers.id,membership.id));
+  return {ok:true};
+}
