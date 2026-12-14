@@ -128,3 +128,38 @@ export async function toggleReaction(messageId:number, emoji:string) {
   else await db.insert(messageReactions).values({messageId,userId:me,emoji});
   return {ok:true};
 }
+
+export async function sendAttachment(input:{recipientId?:string;groupId?:number;url:string;mimeType:string;name:string;size:number;caption?:string}) {
+  const me=await currentUser();
+  const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
+  let parsed:URL;
+  try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
+  if(!cloudName||parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com"||!parsed.pathname.startsWith(`/${cloudName}/`))return {ok:false,error:"Media URL is not trusted."};
+  if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
+  if(!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|webm|ogg)|application\/pdf)$/.test(input.mimeType))return {ok:false,error:"This file type is not supported."};
+  const name=input.name.trim().slice(0,180);
+  if(!name)return {ok:false,error:"File name is required."};
+  const caption=(input.caption||"").trim().slice(0,1000);
+  if(input.groupId){
+    const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
+    if(!member)return {ok:false,error:"You are not a member of this group."};
+    await db.insert(messages).values({senderId:me,groupId:input.groupId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
+  }else if(input.recipientId){
+    if(input.recipientId===me)return {ok:false,error:"Invalid recipient."};
+    const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,input.recipientId)).limit(1);
+    if(!recipient)return {ok:false,error:"Recipient not found."};
+    await db.insert(messages).values({senderId:me,recipientId:input.recipientId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
+  }else return {ok:false,error:"Choose a conversation."};
+  return {ok:true};
+}
+export async function publishMediaStatus(input:{url:string;mimeType:string;name:string;size:number}) {
+  const me=await currentUser();
+  const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
+  let parsed:URL;
+  try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
+  if(!cloudName||parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com"||!parsed.pathname.startsWith(`/${cloudName}/`))return {ok:false,error:"Media URL is not trusted."};
+  if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
+  if(!(input.mimeType.startsWith("image/")||input.mimeType.startsWith("video/")))return {ok:false,error:"Statuses support images and videos only."};
+  await db.insert(statuses).values({userId:me,mediaUrl:input.url,mediaType:input.mimeType.startsWith("video/")?"video":"image",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+24*60*60*1000)});
+  return {ok:true};
+}
