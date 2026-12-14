@@ -1,0 +1,24 @@
+name: Build and typecheck
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/chat
+          BETTER_AUTH_SECRET: ci-only-secret-value-that-is-long-enough-for-tests
+          BETTER_AUTH_URL: http://localhost:3000
+          RESEND_API_KEY: re_test_placeholder
+          RESEND_FROM_EMAIL: Chat <test@example.com>
