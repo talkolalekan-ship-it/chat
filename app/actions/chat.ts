@@ -10,6 +10,11 @@ async function currentUser() {
   if (!session?.user) throw new Error("Please sign in to continue.");
   return session.user.id;
 }
+async function directBlocked(a:string,b:string){
+  const [blocked]=await db.select({id:blockedUsers.id}).from(blockedUsers)
+    .where(or(and(eq(blockedUsers.blockerId,a),eq(blockedUsers.blockedId,b)),and(eq(blockedUsers.blockerId,b),eq(blockedUsers.blockedId,a)))).limit(1);
+  return !!blocked;
+}
 export async function getChats() {
   const me = await currentUser();
   const rows = await db.select({
@@ -36,13 +41,14 @@ export async function sendMessage(partnerId:string, bodyInput:string) {
   if(!body || body.length>4000 || partnerId===me) return {ok:false,error:"Check your message and try again."};
   const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
   if(!recipient) return {ok:false,error:"That account was not found."};
+  if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
   await db.insert(messages).values({senderId:me,recipientId:partnerId,body});
   return {ok:true};
 }
 export async function addContact(emailInput:string) {
   const me=await currentUser(); const email=emailInput.trim().toLowerCase();
   const [target]=await db.select({id:user.id}).from(user).where(eq(user.email,email)).limit(1);
-  if(!target || target.id===me) return {ok:false,error:"No matching account found."};
+  if(!target || target.id===me || await directBlocked(me,target.id)) return {ok:false,error:"No matching account found."};
   await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
   return {ok:true};
 }
@@ -148,6 +154,7 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
     if(input.recipientId===me)return {ok:false,error:"Invalid recipient."};
     const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,input.recipientId)).limit(1);
     if(!recipient)return {ok:false,error:"Recipient not found."};
+    if(await directBlocked(me,input.recipientId))return {ok:false,error:"This conversation is unavailable."};
     await db.insert(messages).values({senderId:me,recipientId:input.recipientId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
   }else return {ok:false,error:"Choose a conversation."};
   return {ok:true};
