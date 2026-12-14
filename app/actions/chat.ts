@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { and, asc, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { chatGroups, contacts, groupMembers, messages, statuses, user } from "@/lib/db/schema";
+import { chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -27,7 +27,9 @@ export async function getMessages(partnerId:string) {
   const me=await currentUser();
   await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,partnerId),eq(messages.recipientId,me),isNull(messages.readAt)));
   const rows=await db.select().from(messages).where(or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me)))).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt}));
+  const ids=rows.map(m=>m.id);
+  const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
+  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
 }
 export async function sendMessage(partnerId:string, bodyInput:string) {
   const me=await currentUser(); const body=bodyInput.trim();
@@ -95,4 +97,34 @@ export async function getStatuses() {
     .from(statuses).innerJoin(user,eq(user.id,statuses.userId))
     .where(gt(statuses.expiresAt,new Date())).orderBy(desc(statuses.createdAt)).limit(200);
   return rows.map(s=>({...s,own:s.userId===me,createdAt:s.createdAt.toISOString(),expiresAt:s.expiresAt.toISOString()}));
+}
+
+export async function editMessage(messageId:number, bodyInput:string) {
+  const me=await currentUser();const body=bodyInput.trim();
+  if(!Number.isInteger(messageId)||!body||body.length>4000) return {ok:false,error:"Message text is invalid."};
+  const [message]=await db.select().from(messages).where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).limit(1);
+  if(!message) return {ok:false,error:"Message not found or cannot be edited."};
+  await db.update(messages).set({body,editedAt:new Date()}).where(eq(messages.id,messageId));
+  return {ok:true};
+}
+export async function deleteMessage(messageId:number) {
+  const me=await currentUser();
+  const [message]=await db.select({id:messages.id}).from(messages).where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).limit(1);
+  if(!message) return {ok:false,error:"Message not found or cannot be deleted."};
+  await db.update(messages).set({body:"This message was deleted",deletedAt:new Date()}).where(eq(messages.id,messageId));
+  return {ok:true};
+}
+export async function toggleReaction(messageId:number, emoji:string) {
+  const me=await currentUser();
+  if(!Number.isInteger(messageId)||!["👍","❤️","😂","😮","😢","🙏"].includes(emoji)) return {ok:false,error:"Unsupported reaction."};
+  const [message]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId,groupId:messages.groupId}).from(messages).where(eq(messages.id,messageId)).limit(1);
+  if(!message) return {ok:false,error:"Message not found."};
+  if(message.groupId!==null){
+    const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,message.groupId),eq(groupMembers.userId,me))).limit(1);
+    if(!member) return {ok:false,error:"You are not a member of this group."};
+  } else if(message.senderId!==me && message.recipientId!==me) return {ok:false,error:"You cannot react to this message."};
+  const [existing]=await db.select({id:messageReactions.id}).from(messageReactions).where(and(eq(messageReactions.messageId,messageId),eq(messageReactions.userId,me),eq(messageReactions.emoji,emoji))).limit(1);
+  if(existing) await db.delete(messageReactions).where(eq(messageReactions.id,existing.id));
+  else await db.insert(messageReactions).values({messageId,userId:me,emoji});
+  return {ok:true};
 }
