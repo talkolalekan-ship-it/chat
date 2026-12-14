@@ -13,6 +13,8 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - Authenticated server-sent events for near-real-time message refresh
 - Message edit/delete and emoji reaction persistence
 - Browser-recorded voice notes
+- Peer-to-peer WebRTC voice/video call setup, incoming/outgoing call UI, accept/reject, mute/camera controls and call history
+- Short-lived TURN credentials when a coturn shared secret is configured
 - Unread direct-message badges
 - Light/dark theme switch and browser notification opt-in
 - Profile photo upload, registered-user search, group member management, block/report controls
@@ -41,6 +43,7 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - `BETTER_AUTH_URL`: the exact application origin, including https in production.
 - `RESEND_API_KEY` and `RESEND_FROM_EMAIL`: verified sender credentials for email verification and password reset.
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`: private media-storage credentials. Keep the API secret server-side.
+- `TURN_URL` and `TURN_SHARED_SECRET`: optional TURN relay configuration; configure a coturn-compatible server using the same shared secret for reliable calls behind restrictive NAT/firewalls.
 
 Never commit real secrets or a populated .env file.
 
@@ -55,4 +58,4 @@ Never commit real secrets or a populated .env file.
 The app uses an external PostgreSQL database; Firebase App Hosting hosts the Next.js server. Database provisioning is a separate step. App Hosting's GitHub connection automatically builds new commits pushed to the selected branch.
 
 ## Current scope
-The current implementation includes direct and group text chat, 24-hour text and media statuses, signed Cloudinary media uploads, SSE message event delivery, message edit/delete/reactions, registered-user search, profile text editing, and block/report controls. Email delivery and media storage require the environment variables above. SSE provides server-to-client event delivery; it is not a WebSocket transport. Voice/video calls and WebRTC signaling, typing indicators, live presence, push notifications, group profile pictures, granular status privacy, advanced account/security settings, and end-to-end encryption are not yet complete. Browser notifications currently cover new messages while the page is hidden; incoming-call notifications require the call system. These features must not be advertised as available until implemented and tested. Complete the remaining items and run a full security review before public launch.
+The current implementation includes direct and group text chat, 24-hour text and media statuses, signed Cloudinary media uploads, SSE message event delivery, message edit/delete/reactions, registered-user search, profile text editing, and block/report controls. Email delivery and media storage require the environment variables above. SSE provides server-to-client event delivery; it is not a WebSocket transport. Typing indicators, live presence, push notifications, group profile pictures, granular status privacy, advanced account/security settings, and end-to-end encryption are not yet complete. WebRTC calls currently use peer-to-peer signaling with public STUN by default; for reliable connections across restrictive networks, configure and test a TURN relay. Browser notifications currently cover new messages while the page is hidden; incoming-call notifications still need a dedicated notification flow. These features must not be advertised as available until implemented and tested. Complete the remaining items and run a full security review before public launch.
