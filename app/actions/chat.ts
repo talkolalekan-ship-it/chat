@@ -319,3 +319,19 @@ export async function getCallIceServers() {
   }
   return servers;
 }
+
+export async function getMyProfile() {
+  const me=await currentUser();
+  const [profile]=await db.select({id:user.id,name:user.name,email:user.email,image:user.image,about:user.about}).from(user).where(eq(user.id,me)).limit(1);
+  return profile;
+}
+export async function getBlockedUsers() {
+  const me=await currentUser();
+  return db.select({id:user.id,name:user.name,email:user.email,image:user.image}).from(blockedUsers)
+    .innerJoin(user,eq(user.id,blockedUsers.blockedId)).where(eq(blockedUsers.blockerId,me)).orderBy(asc(user.name));
+}
+export async function unblockUser(targetId:string) {
+  const me=await currentUser();
+  await db.delete(blockedUsers).where(and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,targetId)));
+  return {ok:true};
+}
