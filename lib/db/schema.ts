@@ -75,3 +75,23 @@ export const userReports = pgTable("user_reports", {
   details: text("details"),
   createdAt: timestamp("createdAt").notNull().defaultNow()
 }, (t) => [index("user_reports_reported_idx").on(t.reportedUserId, t.createdAt)]);
+
+export const calls = pgTable("calls", {
+  id: serial("id").primaryKey(),
+  callerId: text("callerId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  calleeId: text("calleeId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  status: text("status").notNull().default("ringing"),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
+  answeredAt: timestamp("answeredAt"),
+  endedAt: timestamp("endedAt")
+}, (t) => [index("calls_callee_status_idx").on(t.calleeId,t.status),index("calls_caller_idx").on(t.callerId,t.createdAt)]);
+export const callSignals = pgTable("call_signals", {
+  id: serial("id").primaryKey(),
+  callId: integer("callId").notNull().references(() => calls.id, { onDelete: "cascade" }),
+  senderId: text("senderId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  recipientId: text("recipientId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: timestamp("createdAt").notNull().defaultNow()
+}, (t) => [index("call_signals_recipient_idx").on(t.recipientId,t.id)]);
