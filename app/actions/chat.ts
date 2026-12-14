@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userReports } from "@/lib/db/schema";
+import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userPresence, userReports } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -352,4 +352,17 @@ export async function forwardMessage(messageId:number,targetEmail:string) {
   if(!allowed)return {ok:false,error:"You cannot forward this message."};
   await db.insert(messages).values({senderId:me,recipientId:target.id,body:source.body,attachmentUrl:source.attachmentUrl,attachmentType:source.attachmentType,attachmentName:source.attachmentName,attachmentSize:source.attachmentSize,forwardedFromId:source.id});
   return {ok:true};
+}
+
+export async function heartbeat() {
+  const me=await currentUser();
+  await db.insert(userPresence).values({userId:me,lastSeen:new Date()}).onConflictDoUpdate({target:userPresence.userId,set:{lastSeen:new Date()}});
+  return {ok:true};
+}
+export async function getUserPresence(targetId:string) {
+  const me=await currentUser();
+  if(!targetId||targetId===me||await directBlocked(me,targetId))return {online:false,lastSeen:null};
+  const [presence]=await db.select({lastSeen:userPresence.lastSeen}).from(userPresence).where(eq(userPresence.userId,targetId)).limit(1);
+  if(!presence)return {online:false,lastSeen:null};
+  return {online:presence.lastSeen.getTime()>Date.now()-60000,lastSeen:presence.lastSeen.toISOString()};
 }
