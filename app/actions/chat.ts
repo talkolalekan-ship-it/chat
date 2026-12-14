@@ -81,10 +81,12 @@ export async function getGroupMessages(groupId:number) {
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return [];
-  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName})
+  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName,editedAt:messages.editedAt,deletedAt:messages.deletedAt})
     .from(messages).innerJoin(user,eq(user.id,messages.senderId))
     .where(eq(messages.groupId,groupId)).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName}));
+  const ids=rows.map(m=>m.id);
+  const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
+  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
 }
 export async function sendGroupMessage(groupId:number, bodyInput:string) {
   const me=await currentUser(); const body=bodyInput.trim();
