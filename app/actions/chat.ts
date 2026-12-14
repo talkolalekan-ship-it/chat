@@ -298,7 +298,11 @@ export async function updateCallStatus(callId:number,status:"accepted"|"rejected
 }
 export async function getCallHistory() {
   const me=await currentUser();
-  return db.select({id:calls.id,callerId:calls.callerId,calleeId:calls.calleeId,kind:calls.kind,status:calls.status,createdAt:calls.createdAt,answeredAt:calls.answeredAt,endedAt:calls.endedAt,callerName:user.name})
+  const rows=await db.select({id:calls.id,callerId:calls.callerId,calleeId:calls.calleeId,kind:calls.kind,status:calls.status,createdAt:calls.createdAt,callerName:user.name})
     .from(calls).innerJoin(user,eq(user.id,calls.callerId))
     .where(or(eq(calls.callerId,me),eq(calls.calleeId,me))).orderBy(desc(calls.createdAt)).limit(50);
+  const partnerIds=[...new Set(rows.map(row=>row.callerId===me?row.calleeId:row.callerId))];
+  const partners=partnerIds.length?await db.select({id:user.id,name:user.name}).from(user).where(inArray(user.id,partnerIds)):[];
+  const names=new Map(partners.map(p=>[p.id,p.name]));
+  return rows.map(row=>({...row,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
 }
