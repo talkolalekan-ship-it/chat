@@ -29,7 +29,7 @@ export async function getMessages(partnerId:string) {
   const rows=await db.select().from(messages).where(or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me)))).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
   const ids=rows.map(m=>m.id);
   const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
+  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
 }
 export async function sendMessage(partnerId:string, bodyInput:string) {
   const me=await currentUser(); const body=bodyInput.trim();
@@ -70,7 +70,7 @@ export async function getGroupMessages(groupId:number) {
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return [];
-  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt})
+  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName})
     .from(messages).innerJoin(user,eq(user.id,messages.senderId))
     .where(eq(messages.groupId,groupId)).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
   return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString()}));
@@ -93,7 +93,7 @@ export async function publishStatus(textInput:string) {
 }
 export async function getStatuses() {
   const me=await currentUser();
-  const rows=await db.select({id:statuses.id,userId:statuses.userId,name:user.name,text:statuses.text,createdAt:statuses.createdAt,expiresAt:statuses.expiresAt})
+  const rows=await db.select({id:statuses.id,userId:statuses.userId,name:user.name,text:statuses.text,mediaUrl:statuses.mediaUrl,mediaType:statuses.mediaType,createdAt:statuses.createdAt,expiresAt:statuses.expiresAt})
     .from(statuses).innerJoin(user,eq(user.id,statuses.userId))
     .where(gt(statuses.expiresAt,new Date())).orderBy(desc(statuses.createdAt)).limit(200);
   return rows.map(s=>({...s,own:s.userId===me,createdAt:s.createdAt.toISOString(),expiresAt:s.expiresAt.toISOString()}));
