@@ -60,3 +60,18 @@ export const statuses = pgTable("statuses", {
   text: text("text"), mediaUrl: text("mediaUrl"), mediaType: text("mediaType").notNull().default("text"),
   createdAt: timestamp("createdAt").notNull().defaultNow(), expiresAt: timestamp("expiresAt").notNull()
 }, (t) => [index("statuses_expiry_idx").on(t.expiresAt), index("statuses_user_idx").on(t.userId)]);
+
+export const blockedUsers = pgTable("blocked_users", {
+  id: serial("id").primaryKey(),
+  blockerId: text("blockerId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  blockedId: text("blockedId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("createdAt").notNull().defaultNow()
+}, (t) => [unique().on(t.blockerId, t.blockedId), index("blocked_users_blocker_idx").on(t.blockerId)]);
+export const userReports = pgTable("user_reports", {
+  id: serial("id").primaryKey(),
+  reporterId: text("reporterId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  reportedUserId: text("reportedUserId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  details: text("details"),
+  createdAt: timestamp("createdAt").notNull().defaultNow()
+}, (t) => [index("user_reports_reported_idx").on(t.reportedUserId, t.createdAt)]);
