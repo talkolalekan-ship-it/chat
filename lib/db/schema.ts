@@ -1,4 +1,4 @@
-import { boolean, pgTable, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, index, pgTable, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(), name: text("name").notNull(),
@@ -27,10 +27,36 @@ export const verification = pgTable("verification", {
   updatedAt: timestamp("updatedAt").defaultNow()
 });
 export const contacts = pgTable("contacts", {
-  id: serial("id").primaryKey(), userId: text("userId").notNull(), contactUserId: text("contactUserId").notNull(),
+  id: serial("id").primaryKey(), userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  contactUserId: text("contactUserId").notNull().references(() => user.id, { onDelete: "cascade" }),
   nickname: text("nickname"), createdAt: timestamp("createdAt").notNull().defaultNow()
 }, (t) => [unique().on(t.userId, t.contactUserId)]);
-export const messages = pgTable("messages", {
-  id: serial("id").primaryKey(), senderId: text("senderId").notNull(), recipientId: text("recipientId").notNull(),
-  body: text("body").notNull(), readAt: timestamp("readAt"), createdAt: timestamp("createdAt").notNull().defaultNow()
+export const chatGroups = pgTable("chat_groups", {
+  id: serial("id").primaryKey(), name: text("name").notNull(), description: text("description"),
+  createdBy: text("createdBy").notNull().references(() => user.id, { onDelete: "cascade" }),
+  image: text("image"), createdAt: timestamp("createdAt").notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow()
 });
+export const groupMembers = pgTable("group_members", {
+  id: serial("id").primaryKey(), groupId: integer("groupId").notNull().references(() => chatGroups.id, { onDelete: "cascade" }),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  role: text("role").notNull().default("member"), joinedAt: timestamp("joinedAt").notNull().defaultNow()
+}, (t) => [unique().on(t.groupId, t.userId), index("group_members_user_idx").on(t.userId)]);
+export const messages = pgTable("messages", {
+  id: serial("id").primaryKey(),
+  senderId: text("senderId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  recipientId: text("recipientId").references(() => user.id, { onDelete: "cascade" }),
+  groupId: integer("groupId").references(() => chatGroups.id, { onDelete: "cascade" }),
+  body: text("body").notNull(), readAt: timestamp("readAt"),
+  createdAt: timestamp("createdAt").notNull().defaultNow()
+}, (t) => [index("messages_direct_idx").on(t.senderId, t.recipientId, t.createdAt), index("messages_group_idx").on(t.groupId, t.createdAt)]);
+export const messageReactions = pgTable("message_reactions", {
+  id: serial("id").primaryKey(), messageId: integer("messageId").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  emoji: text("emoji").notNull(), createdAt: timestamp("createdAt").notNull().defaultNow()
+}, (t) => [unique().on(t.messageId, t.userId, t.emoji)]);
+export const statuses = pgTable("statuses", {
+  id: serial("id").primaryKey(), userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  text: text("text"), mediaUrl: text("mediaUrl"), mediaType: text("mediaType").notNull().default("text"),
+  createdAt: timestamp("createdAt").notNull().defaultNow(), expiresAt: timestamp("expiresAt").notNull()
+}, (t) => [index("statuses_expiry_idx").on(t.expiresAt), index("statuses_user_idx").on(t.userId)]);
