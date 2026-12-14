@@ -24,8 +24,10 @@ export async function getChats() {
     .leftJoin(messages, or(and(eq(messages.senderId,me),eq(messages.recipientId,user.id)),and(eq(messages.senderId,user.id),eq(messages.recipientId,me))))
     .where(or(eq(contacts.userId,me),eq(messages.senderId,me),eq(messages.recipientId,me)))
     .orderBy(asc(user.name)).limit(100);
+  const blocked=await db.select({blockerId:blockedUsers.blockerId,blockedId:blockedUsers.blockedId}).from(blockedUsers).where(or(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,me)));
+  const blockedIds=new Set(blocked.map(b=>b.blockerId===me?b.blockedId:b.blockerId));
   const map = new Map<string, typeof rows[number]>();
-  for (const row of rows) if (row.id !== me) map.set(row.id,row);
+  for (const row of rows) if (row.id !== me && !blockedIds.has(row.id)) map.set(row.id,row);
   return [...map.values()];
 }
 export async function getMessages(partnerId:string) {
