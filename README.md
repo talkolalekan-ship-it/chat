@@ -1,22 +1,44 @@
-# Chat — real-time messaging foundation
+# Chat — full-stack messaging app
 
-A full-stack Next.js messaging application built on the supplied BibaTech chat starter. The starter uses Better Auth for email/password authentication and PostgreSQL for durable users, contacts, and messages.
+A Next.js messaging application built from the supplied BibaTech chat starter.
+
+## Included
+- Email/password registration and sign-in using Better Auth
+- PostgreSQL persistence with Drizzle ORM
+- User-to-user contacts by email
+- One-to-one text messages, stored message history, and read status
+- Responsive desktop/mobile chat interface
+- Message list refreshes every four seconds (polling; not WebSocket push yet)
 
 ## Stack
 - Next.js App Router + React
 - Better Auth
 - PostgreSQL + Drizzle ORM
-- Firebase App Hosting deployment target (server-rendered Next.js)
+- Firebase App Hosting for server-rendered Next.js deployment
+
+## Run locally
+1. Install Node.js 20 or newer.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env.local` and fill in the values.
+4. Run `npm run db:push` to create/update the PostgreSQL tables.
+5. Run `npm run dev`.
 
 ## Required environment variables
-- `DATABASE_URL` — PostgreSQL connection string
-- `BETTER_AUTH_SECRET` — long random secret (at least 32 characters)
-- `BETTER_AUTH_URL` — deployed application origin, e.g. the Firebase App Hosting URL
+- `DATABASE_URL`: PostgreSQL connection string.
+- `BETTER_AUTH_SECRET`: a long, private random secret (32+ characters).
+- `BETTER_AUTH_URL`: the exact application origin, including https in production.
 
-## Local development
-1. Install dependencies with `pnpm install`.
-2. Configure `.env.local` with the variables above.
-3. Apply the database schema using the migration workflow.
-4. Run `pnpm dev`.
+Never commit real secrets or a populated .env file.
 
-The repository is being populated from the supplied starter. Do not put secrets in Git.
+## Deploy with Firebase App Hosting
+1. Create or select a Firebase project and enable the Blaze plan if Firebase requires it for App Hosting.
+2. In Firebase Console, open **Hosting & Serverless → App Hosting → Get started**.
+3. Connect GitHub and select `talkolalekan-ship-it/chat`.
+4. Set the app root directory to `/`, live branch to `main`, and enable automatic rollouts.
+5. Add the three environment variables above in the backend's Environment settings. Store `DATABASE_URL` and `BETTER_AUTH_SECRET` as secrets; set `BETTER_AUTH_URL` to the App Hosting URL after Firebase creates the backend.
+6. Create the backend and monitor its first build/rollout in Firebase Console.
+
+The app uses an external PostgreSQL database; Firebase App Hosting hosts the Next.js server. Database provisioning is a separate step. App Hosting's GitHub connection automatically builds new commits pushed to the selected branch.
+
+## Current scope
+This is a working foundation for authenticated one-to-one text chat. Voice notes, image uploads, calls, presence, and WebSocket-based realtime delivery are not implemented yet. Add a trusted media storage service and realtime transport before advertising those features as available.
