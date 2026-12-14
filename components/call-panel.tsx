@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getIncomingCalls, getCallSignals, getCallHistory, sendCallSignal, startCall, updateCallStatus } from "@/app/actions/chat";
 type Incoming={id:number;callerId:string;callerName:string;kind:"audio"|"video";createdAt:Date};
-type CallRecord={id:number;partnerName:string;kind:string;status:string;direction:string;createdAt:Date};\ntype Props={partnerId?:string;partnerName?:string};
+type CallRecord={id:number;partnerName:string;kind:string;status:string;direction:string;createdAt:Date};
+type Props={partnerId?:string;partnerName?:string};
 export default function CallPanel({partnerId,partnerName}:Props){
  const [incoming,setIncoming]=useState<Incoming|null>(null);
  const [callId,setCallId]=useState<number|null>(null);
@@ -43,7 +44,8 @@ export default function CallPanel({partnerId,partnerName}:Props){
    }
   }catch{setError("Could not process call signaling.")}
  }
- async function openHistory(){setShowHistory(!showHistory);if(!showHistory){try{setHistory(await getCallHistory() as CallRecord[])}catch{setError("Could not load call history.")}}}\n async function call(kindChoice:"audio"|"video"){
+ async function openHistory(){setShowHistory(!showHistory);if(!showHistory){try{setHistory(await getCallHistory() as CallRecord[])}catch{setError("Could not load call history.")}}}
+ async function call(kindChoice:"audio"|"video"){
   if(!partnerId)return;setError("");setKind(kindChoice);setState("connecting");
   try{const created=await startCall(partnerId,kindChoice);if(!created.ok||!created.callId)throw new Error(created.error||"Could not start call.");setCallId(created.callId);lastSignal.current=0;const pc=await createPeer(created.callId,kindChoice);const offer=await pc.createOffer();await pc.setLocalDescription(offer);await sendCallSignal({callId:created.callId,kind:"offer",payload:JSON.stringify(pc.localDescription)});setState("ringing")}
   catch(err){setError(err instanceof Error?err.message:"Could not start call.");cleanup()}
