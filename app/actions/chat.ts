@@ -1,4 +1,5 @@
 "use server";
+import { createHmac } from "node:crypto";
 import { headers } from "next/headers";
 import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
@@ -305,4 +306,16 @@ export async function getCallHistory() {
   const partners=partnerIds.length?await db.select({id:user.id,name:user.name}).from(user).where(inArray(user.id,partnerIds)):[];
   const names=new Map(partners.map(p=>[p.id,p.name]));
   return rows.map(row=>({...row,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
+}
+
+export async function getCallIceServers() {
+  const me=await currentUser();
+  const servers:RTCIceServer[]=[{urls:"stun:stun.l.google.com:19302"}];
+  const turnUrl=process.env.TURN_URL,secret=process.env.TURN_SHARED_SECRET;
+  if(turnUrl&&secret){
+    const username=`${Math.floor(Date.now()/1000)+3600}:${me}`;
+    const credential=createHmac("sha1",secret).update(username).digest("base64");
+    servers.push({urls:turnUrl,username,credential});
+  }
+  return servers;
 }
