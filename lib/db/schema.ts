@@ -57,7 +57,7 @@ export const messageReactions = pgTable("message_reactions", {
 }, (t) => [unique().on(t.messageId, t.userId, t.emoji)]);
 export const statuses = pgTable("statuses", {
   id: serial("id").primaryKey(), userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
-  text: text("text"), mediaUrl: text("mediaUrl"), mediaType: text("mediaType").notNull().default("text"),
+  text: text("text"), mediaUrl: text("mediaUrl"), mediaType: text("mediaType").notNull().default("text"), privacy: text("privacy").notNull().default("contacts"),
   createdAt: timestamp("createdAt").notNull().defaultNow(), expiresAt: timestamp("expiresAt").notNull()
 }, (t) => [index("statuses_expiry_idx").on(t.expiresAt), index("statuses_user_idx").on(t.userId)]);
 
