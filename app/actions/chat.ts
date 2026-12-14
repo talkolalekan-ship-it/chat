@@ -286,10 +286,10 @@ export async function updateCallStatus(callId:number,status:"accepted"|"rejected
   if(!call||(call.callerId!==me&&call.calleeId!==me))return {ok:false,error:"Call not found."};
   if(status==="accepted"||status==="rejected"){
     if(call.calleeId!==me||call.status!=="ringing")return {ok:false,error:"This call cannot be answered."};
-    await db.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));
+    await db.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));\n    await db.insert(callSignals).values({callId,senderId:me,recipientId:call.callerId,kind:"status",payload:JSON.stringify({status})});
   }else{
     if(!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call already ended."};
-    await db.update(calls).set({status:"ended",endedAt:new Date()}).where(eq(calls.id,callId));
+    await db.update(calls).set({status:"ended",endedAt:new Date()}).where(eq(calls.id,callId));\n    const other=call.callerId===me?call.calleeId:call.callerId;\n    await db.insert(callSignals).values({callId,senderId:me,recipientId:other,kind:"status",payload:JSON.stringify({status:"ended"})});
   }
   return {ok:true};
 }
