@@ -8,7 +8,12 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - User-to-user contacts by email
 - One-to-one text messages, stored message history, and read status
 - Group creation and group text conversations with member access checks
-- Text status updates that automatically expire after 24 hours
+- Text and image/video status uploads that automatically expire after 24 hours
+- Authenticated Cloudinary upload signatures for chat media and status files (images, videos, audio, PDF; 25 MB app limit)
+- Authenticated server-sent events for near-real-time message refresh
+- Message edit/delete and emoji reaction persistence
+- Registered-user search, profile text editing, user blocking and reporting
+- Email verification and password reset email delivery through Resend
 - Database models for message reactions and user profiles/status media (media upload flow still requires storage integration)
 - Responsive desktop/mobile chat interface
 - Message list refreshes every four seconds (polling; not WebSocket push yet)
@@ -30,6 +35,8 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - `DATABASE_URL`: PostgreSQL connection string.
 - `BETTER_AUTH_SECRET`: a long, private random secret (32+ characters).
 - `BETTER_AUTH_URL`: the exact application origin, including https in production.
+- `RESEND_API_KEY` and `RESEND_FROM_EMAIL`: verified sender credentials for email verification and password reset.
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`: private media-storage credentials. Keep the API secret server-side.
 
 Never commit real secrets or a populated .env file.
 
@@ -44,4 +51,4 @@ Never commit real secrets or a populated .env file.
 The app uses an external PostgreSQL database; Firebase App Hosting hosts the Next.js server. Database provisioning is a separate step. App Hosting's GitHub connection automatically builds new commits pushed to the selected branch.
 
 ## Current scope
-The current implementation includes authenticated direct text chat, group text chat, and 24-hour text statuses. Message refresh still uses polling. Voice notes, image/video/document uploads, voice/video calls, typing indicators, online presence, push notifications, and reaction controls are not yet implemented. The database includes initial reaction and status-media fields, but those do not mean the corresponding user-facing features are complete. Media storage, realtime transport, call signaling, and end-to-end security review are still required before public launch.
+The current implementation includes direct and group text chat, 24-hour text and media statuses, signed Cloudinary media uploads, SSE message event delivery, message edit/delete/reactions, registered-user search, profile text editing, and block/report controls. Email delivery and media storage require the environment variables above. SSE provides server-to-client event delivery; it is not a WebSocket transport. Voice recording, call signaling/WebRTC, typing indicators, presence, push notifications, group administration tools, advanced privacy controls, and end-to-end encryption are not yet complete. Complete the remaining items and run a full security review before public launch.
