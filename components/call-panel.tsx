@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getIncomingCalls, getCallSignals, getCallHistory, sendCallSignal, startCall, updateCallStatus } from "@/app/actions/chat";
+import { getIncomingCalls, getCallSignals, getCallHistory, getCallIceServers, sendCallSignal, startCall, updateCallStatus } from "@/app/actions/chat";
 type Incoming={id:number;callerId:string;callerName:string;kind:"audio"|"video";createdAt:Date};
 type CallRecord={id:number;partnerName:string;kind:string;status:string;direction:string;createdAt:Date};
 type Props={partnerId?:string;partnerName?:string};
@@ -24,7 +24,7 @@ export default function CallPanel({partnerId,partnerName}:Props){
  async function createPeer(id:number,mediaKind:"audio"|"video"){
   const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:mediaKind==="video"});
   localRef.current=stream;setLocalStream(stream);
-  const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+  const pc=new RTCPeerConnection({iceServers:await getCallIceServers()});
   pcRef.current=pc;
   stream.getTracks().forEach(track=>pc.addTrack(track,stream));
   pc.ontrack=event=>{const remote=event.streams[0];if(remote){remoteRef.current=remote;setRemoteStream(remote);setState("active")}};
