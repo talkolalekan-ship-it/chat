@@ -1,9 +1,9 @@
 "use server";
 import { headers } from "next/headers";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { contacts, messages, user } from "@/lib/db/schema";
+import { chatGroups, contacts, groupMembers, messages, statuses, user } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -43,4 +43,56 @@ export async function addContact(emailInput:string) {
   if(!target || target.id===me) return {ok:false,error:"No matching account found."};
   await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
   return {ok:true};
+}
+export async function createGroup(nameInput:string, memberEmails:string[]) {
+  const me=await currentUser();
+  const name=nameInput.trim();
+  if(name.length<2 || name.length>60) return {ok:false,error:"Group name must be 2–60 characters."};
+  const emails=[...new Set(memberEmails.map(e=>e.trim().toLowerCase()).filter(Boolean))].slice(0,49);
+  const people=emails.length?await db.select({id:user.id,email:user.email}).from(user).where(inArray(user.email,emails)):[];
+  const memberIds=[...new Set([me,...people.map(p=>p.id)])];
+  if(memberIds.length<2) return {ok:false,error:"Add at least one registered member by email."};
+  const [group]=await db.insert(chatGroups).values({name,createdBy:me}).returning({id:chatGroups.id});
+  await db.insert(groupMembers).values(memberIds.map(userId=>({groupId:group.id,userId,role:userId===me?"admin":"member"})));
+  return {ok:true,groupId:group.id};
+}
+export async function getGroups() {
+  const me=await currentUser();
+  const rows=await db.select({id:chatGroups.id,name:chatGroups.name,description:chatGroups.description,createdAt:chatGroups.createdAt})
+    .from(chatGroups).innerJoin(groupMembers,eq(groupMembers.groupId,chatGroups.id))
+    .where(eq(groupMembers.userId,me)).orderBy(desc(chatGroups.updatedAt));
+  return rows;
+}
+export async function getGroupMessages(groupId:number) {
+  const me=await currentUser();
+  const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
+    .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
+  if(!membership) return [];
+  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt})
+    .from(messages).innerJoin(user,eq(user.id,messages.senderId))
+    .where(eq(messages.groupId,groupId)).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
+  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString()}));
+}
+export async function sendGroupMessage(groupId:number, bodyInput:string) {
+  const me=await currentUser(); const body=bodyInput.trim();
+  if(!body || body.length>4000) return {ok:false,error:"Check your message and try again."};
+  const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
+    .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
+  if(!membership) return {ok:false,error:"You are not a member of this group."};
+  await db.insert(messages).values({senderId:me,groupId,body});
+  await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
+  return {ok:true};
+}
+export async function publishStatus(textInput:string) {
+  const me=await currentUser(); const body=textInput.trim();
+  if(!body || body.length>500) return {ok:false,error:"Status must be 1–500 characters."};
+  await db.insert(statuses).values({userId:me,text:body,mediaType:"text",expiresAt:new Date(Date.now()+24*60*60*1000)});
+  return {ok:true};
+}
+export async function getStatuses() {
+  const me=await currentUser();
+  const rows=await db.select({id:statuses.id,userId:statuses.userId,name:user.name,text:statuses.text,createdAt:statuses.createdAt,expiresAt:statuses.expiresAt})
+    .from(statuses).innerJoin(user,eq(user.id,statuses.userId))
+    .where(gt(statuses.expiresAt,new Date())).orderBy(desc(statuses.createdAt)).limit(200);
+  return rows.map(s=>({...s,own:s.userId===me,createdAt:s.createdAt.toISOString(),expiresAt:s.expiresAt.toISOString()}));
 }
