@@ -95,3 +95,9 @@ export const callSignals = pgTable("call_signals", {
   payload: text("payload").notNull(),
   createdAt: timestamp("createdAt").notNull().defaultNow()
 }, (t) => [index("call_signals_recipient_idx").on(t.recipientId,t.id)]);
+
+export const userPresence = pgTable("user_presence", {
+  id: serial("id").primaryKey(),
+  userId: text("userId").notNull().unique().references(() => user.id, { onDelete: "cascade" }),
+  lastSeen: timestamp("lastSeen").notNull().defaultNow()
+}, (t) => [index("user_presence_last_seen_idx").on(t.lastSeen)]);
