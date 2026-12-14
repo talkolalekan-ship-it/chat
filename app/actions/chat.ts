@@ -380,3 +380,20 @@ export async function getTypingStatus(senderId:string) {
   const [typing]=await db.select({updatedAt:typingStates.updatedAt}).from(typingStates).where(and(eq(typingStates.userId,senderId),eq(typingStates.recipientId,me))).limit(1);
   return !!typing&&typing.updatedAt.getTime()>Date.now()-6000;
 }
+
+export async function searchMessages(input:{query:string;partnerId?:string;groupId?:number}) {
+  const me=await currentUser();const query=input.query.trim().slice(0,100);
+  if(query.length<2)return [];
+  if(input.groupId){
+    const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
+    if(!member)return [];
+    return db.select({id:messages.id,body:messages.body,createdAt:messages.createdAt,senderId:messages.senderId})
+      .from(messages).where(and(eq(messages.groupId,input.groupId),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
+  }
+  if(input.partnerId){
+    if(await directBlocked(me,input.partnerId))return [];
+    return db.select({id:messages.id,body:messages.body,createdAt:messages.createdAt,senderId:messages.senderId})
+      .from(messages).where(and(or(and(eq(messages.senderId,me),eq(messages.recipientId,input.partnerId)),and(eq(messages.senderId,input.partnerId),eq(messages.recipientId,me))),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
+  }
+  return [];
+}
