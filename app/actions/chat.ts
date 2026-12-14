@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { blockedUsers, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userReports } from "@/lib/db/schema";
+import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userReports } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -244,4 +244,58 @@ export async function updateProfilePhoto(imageInput:string) {
   if(!cloudName||url.protocol!=="https:"||url.hostname!=="res.cloudinary.com"||!url.pathname.startsWith(`/${cloudName}/image/`))return {ok:false,error:"Profile photos must be uploaded to approved image storage."};
   await db.update(user).set({image:imageInput,updatedAt:new Date()}).where(eq(user.id,me));
   return {ok:true};
+}
+
+export async function startCall(calleeId:string,kind:"audio"|"video") {
+  const callerId=await currentUser();
+  if(callerId===calleeId||await directBlocked(callerId,calleeId))return {ok:false,error:"This contact is unavailable."};
+  const [callee]=await db.select({id:user.id}).from(user).where(eq(user.id,calleeId)).limit(1);
+  if(!callee)return {ok:false,error:"Contact not found."};
+  const [existing]=await db.select({id:calls.id}).from(calls).where(and(or(eq(calls.callerId,callerId),eq(calls.calleeId,callerId)),or(eq(calls.callerId,calleeId),eq(calls.calleeId,calleeId)),eq(calls.status,"ringing"))).limit(1);
+  if(existing)return {ok:false,error:"One of you is already receiving a call."};
+  const [call]=await db.insert(calls).values({callerId,calleeId,kind,status:"ringing"}).returning({id:calls.id});
+  return {ok:true,callId:call.id};
+}
+export async function getIncomingCalls() {
+  const me=await currentUser();
+  return db.select({id:calls.id,callerId:calls.callerId,callerName:user.name,kind:calls.kind,createdAt:calls.createdAt})
+    .from(calls).innerJoin(user,eq(user.id,calls.callerId))
+    .where(and(eq(calls.calleeId,me),eq(calls.status,"ringing"))).orderBy(desc(calls.createdAt)).limit(5);
+}
+export async function getCallSignals(callId:number,afterId:number) {
+  const me=await currentUser();
+  const [call]=await db.select({callerId:calls.callerId,calleeId:calls.calleeId,status:calls.status}).from(calls).where(eq(calls.id,callId)).limit(1);
+  if(!call||(call.callerId!==me&&call.calleeId!==me))return [];
+  return db.select({id:callSignals.id,kind:callSignals.kind,payload:callSignals.payload,senderId:callSignals.senderId})
+    .from(callSignals).where(and(eq(callSignals.callId,callId),eq(callSignals.recipientId,me),gt(callSignals.id,afterId))).orderBy(asc(callSignals.id)).limit(100);
+}
+export async function sendCallSignal(input:{callId:number;kind:"offer"|"answer"|"ice";payload:string}) {
+  const me=await currentUser();
+  if(!Number.isInteger(input.callId)||!["offer","answer","ice"].includes(input.kind)||input.payload.length>16000)return {ok:false,error:"Invalid call signal."};
+  let parsed:unknown;try{parsed=JSON.parse(input.payload)}catch{return {ok:false,error:"Invalid call signal payload."}}
+  if(!parsed||typeof parsed!=="object")return {ok:false,error:"Invalid call signal payload."};
+  const [call]=await db.select().from(calls).where(eq(calls.id,input.callId)).limit(1);
+  if(!call||(call.callerId!==me&&call.calleeId!==me)||!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call is no longer active."};
+  const recipientId=call.callerId===me?call.calleeId:call.callerId;
+  await db.insert(callSignals).values({callId:call.id,senderId:me,recipientId,kind:input.kind,payload:input.payload});
+  return {ok:true};
+}
+export async function updateCallStatus(callId:number,status:"accepted"|"rejected"|"ended") {
+  const me=await currentUser();
+  const [call]=await db.select().from(calls).where(eq(calls.id,callId)).limit(1);
+  if(!call||(call.callerId!==me&&call.calleeId!==me))return {ok:false,error:"Call not found."};
+  if(status==="accepted"||status==="rejected"){
+    if(call.calleeId!==me||call.status!=="ringing")return {ok:false,error:"This call cannot be answered."};
+    await db.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));
+  }else{
+    if(!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call already ended."};
+    await db.update(calls).set({status:"ended",endedAt:new Date()}).where(eq(calls.id,callId));
+  }
+  return {ok:true};
+}
+export async function getCallHistory() {
+  const me=await currentUser();
+  return db.select({id:calls.id,callerId:calls.callerId,calleeId:calls.calleeId,kind:calls.kind,status:calls.status,createdAt:calls.createdAt,answeredAt:calls.answeredAt,endedAt:calls.endedAt,callerName:user.name})
+    .from(calls).innerJoin(user,eq(user.id,calls.callerId))
+    .where(or(eq(calls.callerId,me),eq(calls.calleeId,me))).orderBy(desc(calls.createdAt)).limit(50);
 }
