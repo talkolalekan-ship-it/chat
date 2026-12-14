@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, user, userPresence, userReports } from "@/lib/db/schema";
+import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, typingStates, user, userPresence, userReports } from "@/lib/db/schema";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -365,4 +365,18 @@ export async function getUserPresence(targetId:string) {
   const [presence]=await db.select({lastSeen:userPresence.lastSeen}).from(userPresence).where(eq(userPresence.userId,targetId)).limit(1);
   if(!presence)return {online:false,lastSeen:null};
   return {online:presence.lastSeen.getTime()>Date.now()-60000,lastSeen:presence.lastSeen.toISOString()};
+}
+
+export async function setTypingStatus(recipientId:string,typing:boolean) {
+  const me=await currentUser();
+  if(!recipientId||recipientId===me||await directBlocked(me,recipientId))return {ok:false};
+  if(!typing){await db.delete(typingStates).where(and(eq(typingStates.userId,me),eq(typingStates.recipientId,recipientId)));return {ok:true};}
+  await db.insert(typingStates).values({userId:me,recipientId,updatedAt:new Date()}).onConflictDoUpdate({target:[typingStates.userId,typingStates.recipientId],set:{updatedAt:new Date()}});
+  return {ok:true};
+}
+export async function getTypingStatus(senderId:string) {
+  const me=await currentUser();
+  if(!senderId||senderId===me||await directBlocked(me,senderId))return false;
+  const [typing]=await db.select({updatedAt:typingStates.updatedAt}).from(typingStates).where(and(eq(typingStates.userId,senderId),eq(typingStates.recipientId,me))).limit(1);
+  return !!typing&&typing.updatedAt.getTime()>Date.now()-6000;
 }
