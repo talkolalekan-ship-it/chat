@@ -28,7 +28,9 @@ export async function getChats() {
   const blockedIds=new Set(blocked.map(b=>b.blockerId===me?b.blockedId:b.blockerId));
   const map = new Map<string, typeof rows[number]>();
   for (const row of rows) if (row.id !== me && !blockedIds.has(row.id)) map.set(row.id,row);
-  const unread=await db.select({senderId:messages.senderId,total:count(messages.id)}).from(messages).where(and(eq(messages.recipientId,me),isNull(messages.readAt))).groupBy(messages.senderId);\n  const unreadMap=new Map(unread.map(item=>[item.senderId,Number(item.total)]));\n  return [...map.values()].map(person=>({...person,unreadCount:unreadMap.get(person.id)||0}));
+  const unread=await db.select({senderId:messages.senderId,total:count(messages.id)}).from(messages).where(and(eq(messages.recipientId,me),isNull(messages.readAt))).groupBy(messages.senderId);
+  const unreadMap=new Map(unread.map(item=>[item.senderId,Number(item.total)]));
+  return [...map.values()].map(person=>({...person,unreadCount:unreadMap.get(person.id)||0}));
 }
 export async function getMessages(partnerId:string) {
   const me=await currentUser();
