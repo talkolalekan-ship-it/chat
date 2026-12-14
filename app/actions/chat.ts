@@ -234,3 +234,12 @@ export async function manageGroupMember(input:{groupId:number;email:string;actio
   else await db.update(groupMembers).set({role:input.action}).where(eq(groupMembers.id,membership.id));
   return {ok:true};
 }
+
+export async function updateProfilePhoto(imageInput:string) {
+  const me=await currentUser();let url:URL;
+  try{url=new URL(imageInput)}catch{return {ok:false,error:"Invalid profile photo URL."}}
+  const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
+  if(!cloudName||url.protocol!=="https:"||url.hostname!=="res.cloudinary.com"||!url.pathname.startsWith(`/${cloudName}/image/`))return {ok:false,error:"Profile photos must be uploaded to approved image storage."};
+  await db.update(user).set({image:imageInput,updatedAt:new Date()}).where(eq(user.id,me));
+  return {ok:true};
+}
