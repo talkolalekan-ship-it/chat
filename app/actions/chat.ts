@@ -39,15 +39,15 @@ export async function getMessages(partnerId:string) {
   const rows=await db.select().from(messages).where(or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me)))).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
   const ids=rows.map(m=>m.id);
   const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
+  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
 }
-export async function sendMessage(partnerId:string, bodyInput:string) {
+export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number) {
   const me=await currentUser(); const body=bodyInput.trim();
   if(!body || body.length>4000 || partnerId===me) return {ok:false,error:"Check your message and try again."};
   const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
   if(!recipient) return {ok:false,error:"That account was not found."};
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
-  await db.insert(messages).values({senderId:me,recipientId:partnerId,body});
+  if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}\n  await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
   return {ok:true};
 }
 export async function addContact(emailInput:string) {
@@ -81,20 +81,20 @@ export async function getGroupMessages(groupId:number) {
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return [];
-  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName,editedAt:messages.editedAt,deletedAt:messages.deletedAt})
+  const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName,replyToId:messages.replyToId,editedAt:messages.editedAt,deletedAt:messages.deletedAt})
     .from(messages).innerJoin(user,eq(user.id,messages.senderId))
     .where(eq(messages.groupId,groupId)).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
   const ids=rows.map(m=>m.id);
   const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
   return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
 }
-export async function sendGroupMessage(groupId:number, bodyInput:string) {
+export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number) {
   const me=await currentUser(); const body=bodyInput.trim();
   if(!body || body.length>4000) return {ok:false,error:"Check your message and try again."};
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return {ok:false,error:"You are not a member of this group."};
-  await db.insert(messages).values({senderId:me,groupId,body});
+  if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}\n  await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
   return {ok:true};
 }
@@ -335,5 +335,19 @@ export async function getBlockedUsers() {
 export async function unblockUser(targetId:string) {
   const me=await currentUser();
   await db.delete(blockedUsers).where(and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,targetId)));
+  return {ok:true};
+}
+
+export async function forwardMessage(messageId:number,targetEmail:string) {
+  const me=await currentUser();const email=targetEmail.trim().toLowerCase();
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.email,email)).limit(1);
+  if(!target||target.id===me||await directBlocked(me,target.id))return {ok:false,error:"Recipient not available."};
+  const [source]=await db.select().from(messages).where(eq(messages.id,messageId)).limit(1);
+  if(!source)return {ok:false,error:"Message not found."};
+  let allowed=false;
+  if(source.groupId!==null){const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,source.groupId),eq(groupMembers.userId,me))).limit(1);allowed=!!member}
+  else allowed=source.senderId===me||source.recipientId===me;
+  if(!allowed)return {ok:false,error:"You cannot forward this message."};
+  await db.insert(messages).values({senderId:me,recipientId:target.id,body:source.body,attachmentUrl:source.attachmentUrl,attachmentType:source.attachmentType,attachmentName:source.attachmentName,attachmentSize:source.attachmentSize,forwardedFromId:source.id});
   return {ok:true};
 }
