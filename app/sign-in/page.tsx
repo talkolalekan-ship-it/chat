@@ -22,7 +22,7 @@ export default function SignIn() {
       if (mode === "password") {
         const normalized = phone.replace(/\D/g, "");
         if (normalized.length < 10 || normalized.length > 15) { setError("Enter your phone number with country code."); return; }
-        const r = await authClient.signIn.username({ username: normalized, password, rememberMe });
+        const r = await authClient.signIn.username({ username: normalized, password });
         if (r.error) setError(r.error.message || "Sign in failed.");
         else window.location.href = "/";
       } else if (!codeSent) {
@@ -30,8 +30,9 @@ export default function SignIn() {
         if (r.error) setError(r.error.message || "Could not send your code.");
         else { setCodeSent(true); setNotice("If this email belongs to an account, a sign-in code has been sent."); }
       } else {
-        const r = await authClient.signIn.emailOtp({ email: email.trim().toLowerCase(), otp, fetchOptions: { onSuccess: () => { window.location.href = "/"; } } });
+        const r = await authClient.signIn.emailOtp({ email: email.trim().toLowerCase(), otp });
         if (r.error) setError(r.error.message || "That code is invalid or expired.");
+        else window.location.href = "/";
       }
     } catch { setError("Unable to sign in right now. Please try again."); }
     finally { setBusy(false); }
