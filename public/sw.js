@@ -7,8 +7,8 @@ self.addEventListener("push", event => {
   const title = typeof data.title === "string" ? data.title.slice(0, 80) : "Chat";
   const options = {
     body: typeof data.body === "string" ? data.body.slice(0, 180) : "You have a new notification.",
-    icon: "/icon-192.png",
-    badge: "/badge-72.png",
+    icon: "/icon.svg",
+    badge: "/icon.svg",
     tag: typeof data.tag === "string" ? data.tag.slice(0, 100) : "chat-notification",
     renotify: false,
     data: { url: typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/", kind: data.kind || "message" }
