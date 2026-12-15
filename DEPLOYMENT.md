@@ -51,6 +51,12 @@ Media uploads:
 - `CLOUDINARY_API_KEY`
 - `CLOUDINARY_API_SECRET`
 
+For background Web Push notifications, generate a VAPID key pair with `npx web-push generate-vapid-keys` and set:
+
+- `VAPID_PUBLIC_KEY`
+- `VAPID_PRIVATE_KEY` — keep this secret.
+- `VAPID_SUBJECT` — a contact URI such as `mailto:admin@your-domain.com`.
+
 For reliable WebRTC calling across restrictive networks, configure a TURN service:
 
 - `TURN_URL`
@@ -66,7 +72,7 @@ Before changing a database that contains real data:
 2. Confirm that `DATABASE_URL` points to the intended Supabase database.
 3. Review the Drizzle schema changes against the live schema.
 4. Run `npm run db:push` from a trusted local environment using that connection string.
-5. Verify the existing `user`, `session`, `account`, `verification`, and message tables and records are still present.
+5. Verify the existing `user`, `session`, `account`, `verification`, and message tables and records are still present. The new `push_subscriptions` table stores one subscription per browser/device.
 
 Do not run schema push against a database containing important data without a backup and a review of the proposed changes.
 
@@ -79,7 +85,7 @@ Use two separate test accounts and two devices or browser profiles. Verify:
 - Images, videos, audio and PDF uploads work with Cloudinary configured.
 - Group membership checks prevent non-members from reading or sending group messages.
 - Statuses disappear after their 24-hour expiry.
-- Browser notification permission is granted before expecting notifications.
+- Background push requires VAPID keys, HTTPS, browser notification permission, and the new `push_subscriptions` table. Each device must press Alerts in the app to subscribe.
 - Voice and video calls work on separate networks. If calls fail to connect, configure and test TURN credentials.
 - Mobile and desktop layouts work at the deployed domain.
 
@@ -89,5 +95,5 @@ A successful Vercel build proves that the project compiles; it does not prove th
 
 - Message events use authenticated Server-Sent Events with a polling fallback; this is not a managed WebSocket service.
 - WebRTC call signaling is stored in PostgreSQL. Peer-to-peer media may need a TURN relay depending on network conditions.
-- Browser notifications require user permission and an active browser session. This is not yet a complete native push-notification service.
-- End-to-end encryption and account deletion workflows are not implemented.
+- Web Push is implemented for direct messages, group messages/attachments, and incoming calls. It requires VAPID keys and a device subscription; browser/OS delivery behavior varies.
+- Notification preferences/muting, service-worker offline caching, end-to-end encryption, and account deletion workflows are not implemented. Notification clicks currently open the app root rather than selecting a particular conversation.
