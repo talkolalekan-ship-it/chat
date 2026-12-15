@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { pushSubscriptions } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 export const runtime = "nodejs";
 export async function POST(request: Request) {
@@ -15,7 +15,11 @@ export async function POST(request: Request) {
   }
   let endpoint: URL;
   try { endpoint = new URL(value.endpoint); } catch { return Response.json({ error: "Invalid endpoint" }, { status: 400 }); }
-  if (endpoint.protocol !== "https:" || value.endpoint.length > 2048 || value.keys.p256dh.length > 256 || value.keys.auth.length > 256) {
+  const host = endpoint.hostname.toLowerCase();
+  const trustedPushHost = host === "fcm.googleapis.com" || host === "web.push.apple.com" ||
+    host === "updates.push.services.mozilla.com" || host.endsWith(".push.services.mozilla.com") ||
+    host.endsWith(".notify.windows.com");
+  if (endpoint.protocol !== "https:" || !trustedPushHost || value.endpoint.length > 2048 || value.keys.p256dh.length > 256 || value.keys.auth.length > 256) {
     return Response.json({ error: "Unsupported push subscription" }, { status: 400 });
   }
   await db.insert(pushSubscriptions).values({
@@ -39,6 +43,6 @@ export async function DELETE(request: Request) {
   try { body = await request.json(); } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
   const endpoint = (body as { endpoint?: unknown })?.endpoint;
   if (typeof endpoint !== "string" || endpoint.length > 2048) return Response.json({ error: "Invalid endpoint" }, { status: 400 });
-  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
+  await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, session.user.id)));
   return Response.json({ ok: true });
 }
