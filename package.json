@@ -16,7 +16,8 @@
     "next": "16.5.1",
     "pg": "^8.23.1",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
@@ -26,6 +27,7 @@
     "@types/react-dom": "^19",
     "drizzle-kit": "1.0.0-rc.5-ab785fc",
     "tailwindcss": "^4.3.1",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "@types/web-push": "^3.6.4"
   }
 }
