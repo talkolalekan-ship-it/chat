@@ -27,7 +27,12 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - Next.js App Router + React
 - Better Auth
 - PostgreSQL + Drizzle ORM
-- Firebase App Hosting for server-rendered Next.js deployment
+- Vercel for Next.js deployment
+- Supabase-hosted PostgreSQL (using the existing Drizzle schema and Better Auth; Supabase Auth is not required)
+
+## Deployment target
+
+The recommended production setup is Vercel + Supabase PostgreSQL. Keep Better Auth as the authentication system. Supabase is used as the managed PostgreSQL host; do not enable Supabase Auth or migrate to Firestore. Cloudinary remains the media store and the configured TURN service supports calls. See [DEPLOYMENT.md](./DEPLOYMENT.md) before connecting production credentials.
 
 ## Run locally
 1. Install Node.js 20 or newer.
