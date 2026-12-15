@@ -134,3 +134,5 @@ body{background:#dfe5e2;color:var(--chat-ink);font-family:Inter,ui-sans-serif,sy
  .message-search input{font-size:11px}
  .welcome{margin:auto 14px;padding:25px 18px}
 }
+
+.message-ticks{display:inline-block;margin-left:5px;color:#87949a;font-size:12px;font-weight:700;letter-spacing:-2px;vertical-align:baseline}.message-ticks.seen{color:#168bd2}
