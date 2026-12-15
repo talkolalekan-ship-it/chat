@@ -305,6 +305,7 @@ export async function updateCallStatus(callId:number,status:"accepted"|"rejected
     if(call.calleeId!==me||call.status!=="ringing")return {ok:false,error:"This call cannot be answered."};
     await db.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));
     await db.insert(callSignals).values({callId,senderId:me,recipientId:call.callerId,kind:"status",payload:JSON.stringify({status})});
+    if(status==="rejected")await sendPushToUser(call.callerId,{title:"Missed call",body:"You have a missed call.",url:"/",tag:"chat-missed-call-"+call.id,kind:"call"});
   }else{
     if(!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call already ended."};
     await db.update(calls).set({status:"ended",endedAt:new Date()}).where(eq(calls.id,callId));
