@@ -58,8 +58,8 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   return {ok:true};
 }
 export async function addContact(phoneInput:string) {
-  const me=await currentUser(); const digits=phoneInput.replace(/\\D/g,"");
-  if(digits.length<10||digits.length>15)return {ok:false,error:"Enter a valid phone number with country code."};
+  const me=await currentUser(); const raw=phoneInput.trim(); const digits=raw.replace(/\D/g,"");
+  if(!raw.startsWith("+")||digits.length<10||digits.length>15)return {ok:false,error:"Enter the full international phone number, starting with + and country code."};
   const [target]=await db.select({id:user.id}).from(user).where(eq(user.phoneNumber,"+"+digits)).limit(1);
   if(!target || target.id===me || await directBlocked(me,target.id)) return {ok:false,error:"No matching Chat account found."};
   await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
@@ -195,7 +195,7 @@ export async function publishMediaStatus(input:{url:string;mimeType:string;name:
 export async function searchUsers(queryInput:string) {
   const me=await currentUser();const query=queryInput.trim().slice(0,80);
   if(query.length<2)return [];
-  const digits=query.replace(/\\D/g,"");
+  const digits=query.replace(/\D/g,"");
   const blocked=await db.select({id:blockedUsers.blockedId}).from(blockedUsers).where(eq(blockedUsers.blockerId,me));
   const blockedIds=blocked.map(x=>x.id);
   const conditions=[ilike(user.name,`%${query}%`)];
