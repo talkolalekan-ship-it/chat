@@ -24,14 +24,18 @@ export async function getChats() {
   }).from(user).leftJoin(contacts, and(eq(contacts.contactUserId,user.id),eq(contacts.userId,me)))
     .leftJoin(messages, or(and(eq(messages.senderId,me),eq(messages.recipientId,user.id)),and(eq(messages.senderId,user.id),eq(messages.recipientId,me))))
     .where(or(eq(contacts.userId,me),eq(messages.senderId,me),eq(messages.recipientId,me)))
-    .orderBy(asc(user.name)).limit(100);
+    .orderBy(asc(user.name),desc(messages.createdAt)).limit(500);
   const blocked=await db.select({blockerId:blockedUsers.blockerId,blockedId:blockedUsers.blockedId}).from(blockedUsers).where(or(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,me)));
   const blockedIds=new Set(blocked.map(b=>b.blockerId===me?b.blockedId:b.blockerId));
   const map = new Map<string, typeof rows[number]>();
-  for (const row of rows) if (row.id !== me && !blockedIds.has(row.id)) map.set(row.id,row);
+  // Rows are ordered newest-first within each person, so keep the newest
+  // conversation preview instead of allowing an older joined message to overwrite it.
+  for (const row of rows) if (row.id !== me && !blockedIds.has(row.id) && !map.has(row.id)) map.set(row.id,row);
   const unread=await db.select({senderId:messages.senderId,total:count(messages.id)}).from(messages).where(and(eq(messages.recipientId,me),isNull(messages.readAt))).groupBy(messages.senderId);
   const unreadMap=new Map(unread.map(item=>[item.senderId,Number(item.total)]));
-  return [...map.values()].map(person=>({...person,unreadCount:unreadMap.get(person.id)||0}));
+  return [...map.values()]
+    .map(person=>({...person,unreadCount:unreadMap.get(person.id)||0}))
+    .sort((a,b)=>(b.lastAt?.getTime()??0)-(a.lastAt?.getTime()??0)||a.name.localeCompare(b.name));
 }
 export async function getMessages(partnerId:string) {
   const me=await currentUser();
