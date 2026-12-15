@@ -5,6 +5,7 @@ import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, or } fro
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, typingStates, user, userPresence, userReports } from "@/lib/db/schema";
+import { sendPushToUser } from "@/lib/push";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -53,6 +54,7 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
   if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
   await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
+  await sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"});
   return {ok:true};
 }
 export async function addContact(emailInput:string) {
@@ -102,6 +104,8 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
   if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}
   await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
+  const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
+  await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+groupId,kind:"group"})));
   return {ok:true};
 }
 export async function publishStatus(textInput:string,privacyInput:"everyone"|"contacts"="contacts") {
@@ -163,12 +167,15 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
     const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
     if(!member)return {ok:false,error:"You are not a member of this group."};
     await db.insert(messages).values({senderId:me,groupId:input.groupId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
+    const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,input.groupId));
+    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group attachment",body:"A group member shared a file.",url:"/",tag:"chat-group-"+input.groupId,kind:"group"})));
   }else if(input.recipientId){
     if(input.recipientId===me)return {ok:false,error:"Invalid recipient."};
     const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,input.recipientId)).limit(1);
     if(!recipient)return {ok:false,error:"Recipient not found."};
     if(await directBlocked(me,input.recipientId))return {ok:false,error:"This conversation is unavailable."};
     await db.insert(messages).values({senderId:me,recipientId:input.recipientId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
+    await sendPushToUser(input.recipientId,{title:"New attachment",body:"You received a file.",url:"/",tag:"chat-message-"+me,kind:"message"});
   }else return {ok:false,error:"Choose a conversation."};
   return {ok:true};
 }
@@ -263,6 +270,7 @@ export async function startCall(calleeId:string,kind:"audio"|"video") {
   const [existing]=await db.select({id:calls.id}).from(calls).where(and(or(eq(calls.callerId,callerId),eq(calls.calleeId,callerId)),or(eq(calls.callerId,calleeId),eq(calls.calleeId,calleeId)),eq(calls.status,"ringing"))).limit(1);
   if(existing)return {ok:false,error:"One of you is already receiving a call."};
   const [call]=await db.insert(calls).values({callerId,calleeId,kind,status:"ringing"}).returning({id:calls.id});
+  await sendPushToUser(calleeId,{title:"Incoming "+(kind==="video"?"video":"voice")+" call",body:"You are receiving a call.",url:"/",tag:"chat-call-"+call.id,kind:"call"});
   return {ok:true,callId:call.id};
 }
 export async function getIncomingCalls() {
