@@ -57,10 +57,11 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   await sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"});
   return {ok:true};
 }
-export async function addContact(emailInput:string) {
-  const me=await currentUser(); const email=emailInput.trim().toLowerCase();
-  const [target]=await db.select({id:user.id}).from(user).where(eq(user.email,email)).limit(1);
-  if(!target || target.id===me || await directBlocked(me,target.id)) return {ok:false,error:"No matching account found."};
+export async function addContact(phoneInput:string) {
+  const me=await currentUser(); const digits=phoneInput.replace(/\\D/g,"");
+  if(digits.length<10||digits.length>15)return {ok:false,error:"Enter a valid phone number with country code."};
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.phoneNumber,"+"+digits)).limit(1);
+  if(!target || target.id===me || await directBlocked(me,target.id)) return {ok:false,error:"No matching Chat account found."};
   await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
   return {ok:true};
 }
@@ -194,10 +195,13 @@ export async function publishMediaStatus(input:{url:string;mimeType:string;name:
 export async function searchUsers(queryInput:string) {
   const me=await currentUser();const query=queryInput.trim().slice(0,80);
   if(query.length<2)return [];
+  const digits=query.replace(/\\D/g,"");
   const blocked=await db.select({id:blockedUsers.blockedId}).from(blockedUsers).where(eq(blockedUsers.blockerId,me));
   const blockedIds=blocked.map(x=>x.id);
-  const rows=await db.select({id:user.id,name:user.name,email:user.email,image:user.image,about:user.about})
-    .from(user).where(or(ilike(user.name,`%${query}%`),ilike(user.email,`%${query}%`))).limit(30);
+  const conditions=[ilike(user.name,`%${query}%`)];
+  if(digits.length>=4)conditions.push(eq(user.phoneNumber,"+"+digits));
+  const rows=await db.select({id:user.id,name:user.name,email:user.email,phoneNumber:user.phoneNumber,image:user.image,about:user.about})
+    .from(user).where(or(...conditions)).limit(30);
   return rows.filter(person=>person.id!==me&&!blockedIds.includes(person.id));
 }
 export async function updateProfile(input:{name:string;about:string;image?:string|null}) {
