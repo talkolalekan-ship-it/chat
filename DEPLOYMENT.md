@@ -76,6 +76,16 @@ Before changing a database that contains real data:
 
 Do not run schema push against a database containing important data without a backup and a review of the proposed changes.
 
+## Install Chat on a phone
+
+After the app is deployed over HTTPS:
+
+- **Android (Chrome):** open the Chat website, tap the browser menu, then choose **Install app** or **Add to Home screen** when available.
+- **iPhone/iPad (Safari):** open the Chat website, tap **Share**, then **Add to Home Screen**.
+- Open the installed app and sign in. Tap **Alerts** once to allow notifications and register that device for background Web Push.
+
+Push support depends on browser and operating-system support. iOS web push is available for web apps added to the Home Screen on supported iOS versions. Users must grant notification permission.
+
 ## 5. Verify after deployment
 
 Use two separate test accounts and two devices or browser profiles. Verify:
