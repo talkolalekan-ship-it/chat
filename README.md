@@ -22,6 +22,7 @@ A Next.js messaging application built from the supplied BibaTech chat starter.
 - Email verification and password reset email delivery through Resend
 - Responsive desktop/mobile chat interface
 - SSE event delivery for messages, calls and signaling, with a periodic refresh fallback
+- VAPID Web Push delivery for direct messages, group messages/attachments and incoming calls
 
 ## Stack
 - Next.js App Router + React
@@ -56,6 +57,6 @@ Never commit real secrets or a populated .env file.
 Follow the current [Vercel + Supabase deployment guide](./DEPLOYMENT.md). The legacy Firebase App Hosting configuration file is retained in the repository for reference, but it is not the selected deployment target.
 
 ## Current scope
-The current implementation includes authenticated direct and group chat, message search, replies, forwarding, edit/delete and reactions, Cloudinary image/video/audio/PDF attachments, recorded voice notes, 24-hour text and media statuses with per-status audience selection, registered-user discovery, profile editing/photo upload, block/report tools, group member administration, unread counters, online/last-seen and typing indicators, account settings, password changes, browser message alerts, and WebRTC peer-to-peer voice/video calls with call history.
+The current implementation includes authenticated direct and group chat, message search, replies, forwarding, edit/delete and reactions, Cloudinary image/video/audio/PDF attachments, recorded voice notes, 24-hour text and media statuses with per-status audience selection, registered-user discovery, profile editing/photo upload, block/report tools, group member administration, unread counters, online/last-seen and typing indicators, account settings, password changes, Web Push device subscriptions (when VAPID is configured), and WebRTC peer-to-peer voice/video calls with call history.
 
 Email verification and password reset require Resend configuration. Media sharing requires Cloudinary configuration. TURN relay credentials are generated only when a coturn-compatible TURN server and shared secret are configured. Without TURN, calls can fail on restrictive networks. SSE provides server-to-client event delivery; it is not a WebSocket transport. Push notifications beyond browser message alerts, group profile pictures, account deletion, end-to-end encryption, and a full security review remain outstanding. Do not advertise any feature as production-ready until it has been tested with configured services and a real PostgreSQL database.
