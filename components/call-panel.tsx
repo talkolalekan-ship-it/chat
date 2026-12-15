@@ -13,7 +13,7 @@ export default function CallPanel({partnerId,partnerName}:Props){
  const [remoteStream,setRemoteStream]=useState<MediaStream|null>(null);
  const [localStream,setLocalStream]=useState<MediaStream|null>(null);
  const [error,setError]=useState("");const [showHistory,setShowHistory]=useState(false);const [history,setHistory]=useState<CallRecord[]>([]);
- const pcRef=useRef<RTCPeerConnection|null>(null);const localRef=useRef<MediaStream|null>(null);
+ const pcRef=useRef<RTCPeerConnection|null>(null);const localRef=useRef<MediaStream|null>(null);const pollingRef=useRef(false);
  const remoteRef=useRef<MediaStream|null>(null);const lastSignal=useRef(0);const pendingIce=useRef<RTCIceCandidateInit[]>([]);
  const remoteVideo=useRef<HTMLVideoElement|null>(null);const localVideo=useRef<HTMLVideoElement|null>(null);const remoteAudio=useRef<HTMLAudioElement|null>(null);
  const refreshIncoming=useCallback(async()=>{try{const list=await getIncomingCalls() as Incoming[];if(list.length&&!callId)setIncoming(list[0])}catch{}},[callId]);
@@ -33,16 +33,36 @@ export default function CallPanel({partnerId,partnerName}:Props){
   return pc;
  }
  async function pollSignals(id:number){
+  if(pollingRef.current||!pcRef.current)return;
+  pollingRef.current=true;
   try{
    const list=await getCallSignals(id,lastSignal.current) as {id:number;kind:string;payload:string}[];
-   for(const signal of list){lastSignal.current=Math.max(lastSignal.current,signal.id);const pc=pcRef.current;if(!pc)continue;
+   for(const signal of list){
+    const pc=pcRef.current;
+    if(!pc)break;
+    lastSignal.current=Math.max(lastSignal.current,signal.id);
     if(signal.kind==="status"){const data=JSON.parse(signal.payload);if(data.status==="rejected"||data.status==="ended"){setState("ended");cleanup()}continue}
     const data=JSON.parse(signal.payload);
-    if(signal.kind==="offer"){await pc.setRemoteDescription(new RTCSessionDescription(data));const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await sendCallSignal({callId:id,kind:"answer",payload:JSON.stringify(pc.localDescription)});for(const candidate of pendingIce.current)await pc.addIceCandidate(new RTCIceCandidate(candidate));pendingIce.current=[]}
-    else if(signal.kind==="answer"){await pc.setRemoteDescription(new RTCSessionDescription(data));for(const candidate of pendingIce.current)await pc.addIceCandidate(new RTCIceCandidate(candidate));pendingIce.current=[]}
-    else if(signal.kind==="ice"){if(pc.remoteDescription)await pc.addIceCandidate(new RTCIceCandidate(data));else pendingIce.current.push(data)}
+    if(signal.kind==="offer"){
+     if(pc.signalingState!=="stable")continue;
+     await pc.setRemoteDescription(new RTCSessionDescription(data));
+     const answer=await pc.createAnswer();
+     await pc.setLocalDescription(answer);
+     await sendCallSignal({callId:id,kind:"answer",payload:JSON.stringify(pc.localDescription)});
+     for(const candidate of pendingIce.current)await pc.addIceCandidate(new RTCIceCandidate(candidate));
+     pendingIce.current=[];
+    }else if(signal.kind==="answer"){
+     if(pc.signalingState!=="have-local-offer")continue;
+     await pc.setRemoteDescription(new RTCSessionDescription(data));
+     for(const candidate of pendingIce.current)await pc.addIceCandidate(new RTCIceCandidate(candidate));
+     pendingIce.current=[];
+    }else if(signal.kind==="ice"){
+     if(pc.remoteDescription)await pc.addIceCandidate(new RTCIceCandidate(data));
+     else pendingIce.current.push(data);
+    }
    }
   }catch{setError("Could not process call signaling.")}
+  finally{pollingRef.current=false}
  }
  async function openHistory(){setShowHistory(!showHistory);if(!showHistory){try{setHistory(await getCallHistory() as CallRecord[])}catch{setError("Could not load call history.")}}}
  async function call(kindChoice:"audio"|"video"){
