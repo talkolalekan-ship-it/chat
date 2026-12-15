@@ -108,3 +108,15 @@ export const typingStates = pgTable("typing_states", {
   recipientId: text("recipientId").notNull().references(() => user.id, { onDelete: "cascade" }),
   updatedAt: timestamp("updatedAt").notNull().defaultNow()
 }, (t) => [unique().on(t.userId,t.recipientId),index("typing_recipient_idx").on(t.recipientId,t.updatedAt)]);
+
+
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("userAgent"),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow()
+}, (t) => [index("push_subscriptions_user_idx").on(t.userId)]);
