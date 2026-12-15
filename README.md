@@ -51,15 +51,9 @@ The recommended production setup is Vercel + Supabase PostgreSQL. Keep Better Au
 
 Never commit real secrets or a populated .env file.
 
-## Deploy with Firebase App Hosting
-1. Create or select a Firebase project and enable the Blaze plan if Firebase requires it for App Hosting.
-2. In Firebase Console, open **Hosting & Serverless → App Hosting → Get started**.
-3. Connect GitHub and select `talkolalekan-ship-it/chat`.
-4. Set the app root directory to `/`, live branch to `main`, and enable automatic rollouts.
-5. Add the required environment variables above in the backend's Environment settings. Store database credentials, Better Auth secret, Resend API key, Cloudinary API secret and TURN shared secret as secrets. Set `BETTER_AUTH_URL` to the App Hosting URL after Firebase creates the backend. TURN settings are optional but recommended for reliable calls.
-6. Create the backend and monitor its first build/rollout in Firebase Console.
+## Deploy
 
-The app uses an external PostgreSQL database; Firebase App Hosting hosts the Next.js server. Database provisioning is a separate step. App Hosting's GitHub connection automatically builds new commits pushed to the selected branch.
+Follow the current [Vercel + Supabase deployment guide](./DEPLOYMENT.md). The legacy Firebase App Hosting configuration file is retained in the repository for reference, but it is not the selected deployment target.
 
 ## Current scope
 The current implementation includes authenticated direct and group chat, message search, replies, forwarding, edit/delete and reactions, Cloudinary image/video/audio/PDF attachments, recorded voice notes, 24-hour text and media statuses with per-status audience selection, registered-user discovery, profile editing/photo upload, block/report tools, group member administration, unread counters, online/last-seen and typing indicators, account settings, password changes, browser message alerts, and WebRTC peer-to-peer voice/video calls with call history.
