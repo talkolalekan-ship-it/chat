@@ -7,7 +7,7 @@ export default function SignUp(){
  const [show,setShow]=useState(false);const [error,setError]=useState("");const [busy,setBusy]=useState(false);
  const strength=useMemo(()=>[password.length>=8,/[A-Z]/.test(password),/[a-z]/.test(password),/[0-9]/.test(password),/[^A-Za-z0-9]/.test(password)].filter(Boolean).length,[password]);
  async function submit(e:FormEvent){e.preventDefault();setError("");if(password!==confirm){setError("Your passwords do not match.");return}if(strength<3){setError("Choose a stronger password with at least 8 characters, including letters and numbers.");return}
- const normalized=phone.replace(/\D/g,"");if(normalized.length<10||normalized.length>15){setError("Enter a valid phone number with country code, for example +2348012345678.");return}
+ const normalized=phone.replace(/\D/g,"");if(!phone.trim().startsWith("+")||normalized.length<10||normalized.length>15){setError("Enter the full international phone number, starting with + and country code, for example +2348012345678.");return}
  setBusy(true);try{const r=await authClient.signUp.email({name:name.trim(),email:email.trim().toLowerCase(),password,username:normalized,phoneNumber:"+"+normalized});if(r.error)setError(r.error.message||"Could not create account.");else window.location.href="/"}catch{setError("Unable to create your account right now.")}finally{setBusy(false)}}
  return <main className="auth"><form className="auth-card" onSubmit={submit}><div className="brand">chat<span>.</span></div><h1>Create your account</h1><p>Start a private conversation.</p>
  <label>Full name<input autoComplete="name" required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
