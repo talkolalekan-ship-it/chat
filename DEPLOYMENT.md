@@ -40,10 +40,17 @@ Required for the application and database:
 - `BETTER_AUTH_SECRET` — a private random secret of at least 32 characters.
 - `BETTER_AUTH_URL` — exact deployed origin, for example `https://your-project.vercel.app`.
 
-Email verification and password reset:
+Email delivery for Gmail sign-in codes and password-reset codes:
 
 - `RESEND_API_KEY`
 - `RESEND_FROM_EMAIL` — sender address on a domain verified with Resend.
+
+Authentication behavior:
+
+- New accounts register with a full international phone number (E.164 format, such as `+2348012345678`), Gmail address, name, and password. Registration does not require a phone OTP.
+- Phone + password sign-in uses Better Auth's username plugin; the normalized phone digits are the login username.
+- Forgot-password codes and optional Gmail-code sign-in use Better Auth Email OTP. Codes expire after 5 minutes and allow up to 5 attempts.
+- The `user` table includes the Better Auth `username` column and retains the existing `phoneNumber` column. Existing users are not assigned phone numbers automatically; they can continue using email until a safe phone-number linking flow is provided.
 
 Media uploads:
 
