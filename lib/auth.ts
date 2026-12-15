@@ -1,6 +1,8 @@
 import { betterAuth } from "better-auth";
+import { emailOTP, username } from "better-auth/plugins";
 import { pool } from "@/lib/db";
 import { sendAppEmail } from "@/lib/email";
+
 export const auth = betterAuth({
   database: pool,
   baseURL: process.env.BETTER_AUTH_URL,
@@ -8,17 +10,36 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
-    requireEmailVerification: !!process.env.RESEND_API_KEY,
-    sendResetPassword: async ({ user, url }) => {
-      await sendAppEmail({to:user.email,subject:"Reset your Chat password",html:`<p>Hello ${user.name},</p><p>We received a request to reset your Chat password.</p><p><a href="${url}">Choose a new password</a></p><p>If you did not request this, you can ignore this email.</p>`});
-    }
+    requireEmailVerification: false,
   },
-  emailVerification: {
-    sendOnSignUp: true,
-    autoSignInAfterVerification: true,
-    sendVerificationEmail: async ({ user, url }) => {
-      await sendAppEmail({to:user.email,subject:"Verify your Chat email",html:`<p>Hello ${user.name},</p><p>Please verify your email address to secure your Chat account.</p><p><a href="${url}">Verify email address</a></p>`});
-    }
+  user: {
+    additionalFields: {
+      phoneNumber: { type: "string", required: true, input: true },
+    },
   },
-  session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 }
+  plugins: [
+    username({
+      minUsernameLength: 10,
+      maxUsernameLength: 15,
+      usernameValidator: (value) => /^\d{10,15}$/.test(value),
+      immutableUsername: true,
+      displayUsername: false,
+    }),
+    emailOTP({
+      otpLength: 6,
+      expiresIn: 300,
+      allowedAttempts: 5,
+      disableSignUp: true,
+      async sendVerificationOTP({ email, otp, type }) {
+        const subject = type === "sign-in" ? "Your Chat sign-in code" : "Your Chat password reset code";
+        const purpose = type === "sign-in" ? "sign in to your Chat account" : "reset your Chat password";
+        await sendAppEmail({
+          to: email,
+          subject,
+          html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto"><h2>Chat</h2><p>Use this code to ${purpose}:</p><p style="font-size:30px;font-weight:700;letter-spacing:8px">${otp}</p><p>This code expires in 5 minutes. Never share it with anyone.</p><p>If you did not request this code, you can ignore this email.</p></div>`,
+        });
+      },
+    }),
+  ],
+  session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
 });
