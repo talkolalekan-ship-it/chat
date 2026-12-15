@@ -2,7 +2,7 @@ import { boolean, index, integer, pgTable, serial, text, timestamp, unique } fro
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(), name: text("name").notNull(),
-  email: text("email").notNull().unique(), emailVerified: boolean("emailVerified").notNull().default(false),
+  email: text("email").notNull().unique(), username: text("username").unique(), displayUsername: text("displayUsername"), emailVerified: boolean("emailVerified").notNull().default(false),
   image: text("image"), phoneNumber: text("phoneNumber").unique(), about: text("about"),
   createdAt: timestamp("createdAt").notNull().defaultNow(),
   updatedAt: timestamp("updatedAt").notNull().defaultNow()
