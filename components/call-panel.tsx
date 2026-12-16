@@ -16,7 +16,12 @@ export default function CallPanel({partnerId,partnerName,partnerOnline=false}:Pr
  const [error,setError]=useState("");const [showHistory,setShowHistory]=useState(false);const [history,setHistory]=useState<CallRecord[]>([]);
  const pcRef=useRef<RTCPeerConnection|null>(null);const localRef=useRef<MediaStream|null>(null);const pollingRef=useRef(false);
  const remoteRef=useRef<MediaStream|null>(null);const lastSignal=useRef(0);const pendingIce=useRef<RTCIceCandidateInit[]>([]);
+ const ringtoneAudio=useRef<HTMLAudioElement|null>(null);
+ const ringtoneTimer=useRef<ReturnType<typeof setInterval>|null>(null);
+ const stopRingtone=useCallback(()=>{if(ringtoneTimer.current)clearInterval(ringtoneTimer.current);ringtoneTimer.current=null;if(ringtoneAudio.current){ringtoneAudio.current.pause();ringtoneAudio.current=null}},[]);
+ const playRingtone=useCallback(()=>{stopRingtone();const selected=localStorage.getItem("chat-ringtone")||"classic";const custom=localStorage.getItem("chat-custom-ringtone");if(selected==="custom"&&custom){const audio=new Audio(custom);audio.loop=true;ringtoneAudio.current=audio;void audio.play().catch(()=>{});return}try{const ctx=new AudioContext();const pattern=selected==="soft"?[523,659]:selected==="digital"?[880,660,880]:[660,880,660];const play=()=>pattern.forEach((freq,i)=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.frequency.value=freq;osc.connect(gain);gain.connect(ctx.destination);gain.gain.setValueAtTime(.0001,ctx.currentTime+i*.24);gain.gain.exponentialRampToValueAtTime(.1,ctx.currentTime+i*.24+.03);gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+i*.24+.19);osc.start(ctx.currentTime+i*.24);osc.stop(ctx.currentTime+i*.24+.2)});play();ringtoneTimer.current=setInterval(play,2200)}catch{}},[stopRingtone]);
  const remoteVideo=useRef<HTMLVideoElement|null>(null);const localVideo=useRef<HTMLVideoElement|null>(null);const remoteAudio=useRef<HTMLAudioElement|null>(null);
+ useEffect(()=>{if(incoming&&state==="idle")playRingtone();else stopRingtone();return()=>stopRingtone()},[incoming,state,playRingtone,stopRingtone]);
  useEffect(()=>{if(state==="active"){setConnectedAt(value=>value??Date.now())}else if(state==="idle"){setConnectedAt(null);setElapsed(0)}},[state]);
  useEffect(()=>{if(connectedAt===null)return;const tick=()=>setElapsed(Math.floor((Date.now()-connectedAt)/1000));tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer)},[connectedAt]);
  const formatElapsed=(seconds:number)=>`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
@@ -79,8 +84,8 @@ export default function CallPanel({partnerId,partnerName,partnerOnline=false}:Pr
   try{await updateCallStatus(incoming.id,"accepted");await createPeer(incoming.id,incoming.kind);setIncoming(null)}
   catch(err){setError(err instanceof Error?err.message:"Could not accept call.");await updateCallStatus(incoming.id,"rejected");cleanup()}
  }
- async function reject(){if(!incoming)return;await updateCallStatus(incoming.id,"rejected");setIncoming(null)}
- async function end(){if(callId)await updateCallStatus(callId,"ended");cleanup()}
+ async function reject(){stopRingtone();if(!incoming)return;await updateCallStatus(incoming.id,"rejected");setIncoming(null)}
+ async function end(){stopRingtone();if(callId)await updateCallStatus(callId,"ended");cleanup()}
  function toggleMute(){const next=!muted;localRef.current?.getAudioTracks().forEach(t=>t.enabled=!next);setMuted(next)}
  function toggleCamera(){const next=!cameraOff;localRef.current?.getVideoTracks().forEach(t=>t.enabled=!next);setCameraOff(next)}
  return <><div className="call-start-buttons"><button onClick={openHistory}>History</button>{partnerId?<><button onClick={()=>call("audio")} disabled={state!=="idle"} title="Start voice call">Call</button><button onClick={()=>call("video")} disabled={state!=="idle"} title="Start video call">Video</button></>:null}</div>
