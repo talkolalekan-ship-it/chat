@@ -8,7 +8,8 @@ export default function CallPanel({partnerId,partnerName,partnerOnline=false}:Pr
  const [incoming,setIncoming]=useState<Incoming|null>(null);
  const [callId,setCallId]=useState<number|null>(null);
  const [kind,setKind]=useState<"audio"|"video">("audio");
- const [state,setState]=useState<"idle"|"ringing"|"connecting"|"active"|"ended">("idle");\n const [connectedAt,setConnectedAt]=useState<number|null>(null);const [elapsed,setElapsed]=useState(0);
+ const [state,setState]=useState<"idle"|"ringing"|"connecting"|"active"|"ended">("idle");
+ const [connectedAt,setConnectedAt]=useState<number|null>(null);const [elapsed,setElapsed]=useState(0);
  const [muted,setMuted]=useState(false);const [cameraOff,setCameraOff]=useState(false);
  const [remoteStream,setRemoteStream]=useState<MediaStream|null>(null);
  const [localStream,setLocalStream]=useState<MediaStream|null>(null);
@@ -16,7 +17,10 @@ export default function CallPanel({partnerId,partnerName,partnerOnline=false}:Pr
  const pcRef=useRef<RTCPeerConnection|null>(null);const localRef=useRef<MediaStream|null>(null);const pollingRef=useRef(false);
  const remoteRef=useRef<MediaStream|null>(null);const lastSignal=useRef(0);const pendingIce=useRef<RTCIceCandidateInit[]>([]);
  const remoteVideo=useRef<HTMLVideoElement|null>(null);const localVideo=useRef<HTMLVideoElement|null>(null);const remoteAudio=useRef<HTMLAudioElement|null>(null);
- useEffect(()=>{if(state==="active"){setConnectedAt(value=>value??Date.now())}else if(state==="idle"){setConnectedAt(null);setElapsed(0)}},[state]);\n useEffect(()=>{if(connectedAt===null)return;const tick=()=>setElapsed(Math.floor((Date.now()-connectedAt)/1000));tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer)},[connectedAt]);\n const formatElapsed=(seconds:number)=>`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;\n const refreshIncoming=useCallback(async()=>{try{const list=await getIncomingCalls() as Incoming[];if(list.length&&!callId)setIncoming(list[0])}catch{}},[callId]);
+ useEffect(()=>{if(state==="active"){setConnectedAt(value=>value??Date.now())}else if(state==="idle"){setConnectedAt(null);setElapsed(0)}},[state]);
+ useEffect(()=>{if(connectedAt===null)return;const tick=()=>setElapsed(Math.floor((Date.now()-connectedAt)/1000));tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer)},[connectedAt]);
+ const formatElapsed=(seconds:number)=>`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
+ const refreshIncoming=useCallback(async()=>{try{const list=await getIncomingCalls() as Incoming[];if(list.length&&!callId)setIncoming(list[0])}catch{}},[callId]);
  const cleanup=useCallback(()=>{pcRef.current?.close();pcRef.current=null;localRef.current?.getTracks().forEach(t=>t.stop());localRef.current=null;remoteRef.current=null;setLocalStream(null);setRemoteStream(null);setCallId(null);setIncoming(null);setState("idle");setConnectedAt(null);setElapsed(0);lastSignal.current=0;pendingIce.current=[]},[]);
  useEffect(()=>{refreshIncoming();const stream=new EventSource("/api/events");const incomingHandler=()=>refreshIncoming();const callHandler=()=>{if(callId)void pollSignals(callId)};stream.addEventListener("incoming-call",incomingHandler);stream.addEventListener("call",callHandler);return()=>{stream.close()}},[refreshIncoming,callId]);
  useEffect(()=>{if(!callId)return;const timer=setInterval(()=>pollSignals(callId),1400);return()=>clearInterval(timer)},[callId]);
