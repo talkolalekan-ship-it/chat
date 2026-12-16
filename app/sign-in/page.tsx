@@ -19,7 +19,7 @@ export default function SignIn() {
  }
  return <main className="auth"><form className="auth-card" onSubmit={submit}>
   <div className="brand">chat<span>.</span></div><h1>Welcome back</h1><p>Sign in to continue your conversations.</p>
-  <div className="auth-options"><button type="button" onClick={()=>choose("phone")}>Phone + password</button><button type="button" onClick={()=>choose("email-password")}>Email + password</button><button type="button" onClick={()=>choose("email-code")}>Gmail code</button></div>
+  <div className="auth-options"><button type="button" onClick={async()=>{setBusy(true);setError("");try{const r=await authClient.signIn.passkey({autoFill:false});if(r.error)setError(r.error.message||"Passkey sign-in failed.");else window.location.href="/"}catch{setError("No passkey is available on this device, or your browser does not support it.")}finally{setBusy(false)}}}>Use fingerprint / passkey</button><button type="button" onClick={()=>choose("phone")}>Phone + password</button><button type="button" onClick={()=>choose("email-password")}>Email + password</button><button type="button" onClick={()=>choose("email-code")}>Gmail code</button></div>
   {mode==="phone"?<>
    <label>Phone number<input type="tel" autoComplete="tel" placeholder="+2348012345678" required value={phone} onChange={e=>setPhone(e.target.value)}/></label>
    <label>Password<div className="password-field"><input type={show?"text":"password"} autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" className="password-toggle" onClick={()=>setShow(!show)}>{show?"Hide":"Show"}</button></div></label>
