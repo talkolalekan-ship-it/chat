@@ -326,7 +326,7 @@ export async function getCallHistory() {
   const partnerIds=[...new Set(rows.map(row=>row.callerId===me?row.calleeId:row.callerId))];
   const partners=partnerIds.length?await db.select({id:user.id,name:user.name}).from(user).where(inArray(user.id,partnerIds)):[];
   const names=new Map(partners.map(p=>[p.id,p.name]));
-  return rows.map(row=>({...row,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
+  return rows.map(row=>({...row,partnerId:row.callerId===me?row.calleeId:row.callerId,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
 }
 
 export async function getCallIceServers() {
