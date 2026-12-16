@@ -136,3 +136,13 @@ body{background:#dfe5e2;color:var(--chat-ink);font-family:Inter,ui-sans-serif,sy
 }
 
 .message-ticks{display:inline-block;margin-left:5px;color:#87949a;font-size:12px;font-weight:700;letter-spacing:-2px;vertical-align:baseline}.message-ticks.seen{color:#168bd2}
+
+/* Responsive navigation and media-status fixes */
+.mobile-back{display:none;flex:none;width:38px;height:38px;border:0;border-radius:50%;background:transparent;color:var(--chat-green);font-size:34px;line-height:1;align-items:center;justify-content:center;margin-left:-8px}
+.status-ring.has-media{overflow:hidden;position:relative;background:#e8f3ee}
+.status-thumb{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.status-video-mark{width:100%;height:100%;display:grid;place-items:center;background:linear-gradient(145deg,#075e54,#128c7e);color:white;font-size:15px}
+.settings-brand-row{display:flex;align-items:center;gap:12px}
+.settings-back{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#eaf4ef;color:var(--chat-green);font-size:30px;line-height:1;text-decoration:none}
+.settings-back:hover{background:#dff0e7}
+@media(max-width:720px){.mobile-back{display:flex}.chat-head{gap:8px}.chat-head>.avatar{flex:none}.chat-title{min-width:0}.settings-top{justify-content:flex-start;gap:14px}.settings-top>a:last-child{margin-left:auto}}
