@@ -17,7 +17,8 @@
     "pg": "^8.23.1",
     "react": "^19",
     "react-dom": "^19",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "@better-auth/passkey": "^1.7.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
