@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { emailOTP, username } from "better-auth/plugins";
+import { passkey } from "@better-auth/passkey";
 import { pool } from "@/lib/db";
 import { sendAppEmail } from "@/lib/email";
 
@@ -18,6 +19,7 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    passkey({ rpName: "Chat", rpID: "chat-73.vercel.app", origin: "https://chat-73.vercel.app" }),
     username({
       minUsernameLength: 10,
       maxUsernameLength: 15,
