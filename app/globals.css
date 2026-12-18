@@ -165,3 +165,67 @@ body{background:#dfe5e2;color:var(--chat-ink);font-family:Inter,ui-sans-serif,sy
 @media(max-width:720px){
  .dashboard-shell{display:flex;flex-direction:column;height:100dvh}.dashboard-shell .sidebar{flex:1;min-height:0;border:0}.dashboard-head{padding:13px 16px 10px}.dashboard-head .brand{font-size:27px}.dashboard-head .icon-btn{padding:8px}.dashboard-nav{order:5;position:fixed;z-index:40;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e6eee9;border-bottom:0;padding:7px 5px max(8px,env(safe-area-inset-bottom));box-shadow:0 -6px 24px #173b2b0d}.dashboard-nav button{padding:7px 1px;font-size:9px}.dashboard-nav button svg{width:20px;height:20px}.dashboard-content{padding:15px 14px 90px}.dashboard-footer{display:none}.dashboard-shell .conversation{display:none}.dashboard-shell:has(.chat-head) .sidebar{display:none}.dashboard-shell:has(.chat-head) .conversation{display:flex;position:fixed;inset:0;z-index:35}.dashboard-shell .call-start-buttons{top:75px}.dashboard-shell .chat-head{padding:0 12px}.dashboard-shell .composer{padding-bottom:max(12px,env(safe-area-inset-bottom))}.dashboard-shell .messages{padding:14px}.feature-card{padding:12px}.dashboard-title-row h2{font-size:23px}
 }
+
+/* Functional filters and richer call-history dashboard */
+.filter-pills button{border:1px solid #e5eee8;background:#fff;color:#819087;border-radius:20px;padding:7px 12px;font-size:10px;font-weight:800;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}
+.filter-pills button.selected{background:#e3f5ea;border-color:#c7ead4;color:#087b4c}
+.filter-pills button:focus-visible,.dashboard-nav button:focus-visible,.quick-add:focus-visible,.call-history-item button:focus-visible{outline:3px solid #8bcfb0;outline-offset:2px}
+.call-history-list{display:grid;gap:3px;margin-bottom:18px}
+.call-history-item{display:flex;align-items:center;gap:11px;padding:11px 9px;border-radius:13px;background:#fff;border:1px solid #edf1ee}
+.call-direction{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:#e6f6ec;color:#128653;flex:none}
+.call-direction.missed{background:#fff0ef;color:#d94747}
+.call-history-copy{display:grid;gap:4px;flex:1;min-width:0}
+.call-history-copy b{font-size:12px;color:#263d30}
+.call-history-copy small{font-size:10px;color:#84938a}
+.call-history-item button{width:35px;height:35px;display:grid;place-items:center;border:0;border-radius:11px;background:#e6f6ec;color:#128653}
+.call-history-item button:hover{background:#d2efdf;transform:translateY(-1px)}
+.call-person{border-radius:13px;margin:3px 0;background:#fff}
+.call-person button{transition:transform .15s ease,filter .15s ease}
+.call-person button:hover{transform:translateY(-1px);filter:brightness(.96)}
+.dashboard-nav button{min-height:58px}
+.quick-add{transition:transform .18s ease,box-shadow .18s ease}
+.quick-add:hover{transform:translateY(-2px);box-shadow:0 10px 24px #0a966055}
+.feature-card{box-shadow:0 8px 22px #1a3e2c08}
+.theme-dark .filter-pills button,.theme-dark .call-history-item{background:#1d2d23;border-color:#34483a;color:#a9bbae}
+.theme-dark .filter-pills button.selected{background:#203d2c;color:#8ee0ae;border-color:#385544}
+.theme-dark .call-history-copy b{color:#e4f1e8}
+.theme-dark .call-history-copy small{color:#9aafa1}
+.theme-dark .call-history-item button{background:#203d2c;color:#8ee0ae}
+@media(max-width:720px){.call-history-item{padding:10px 8px}.dashboard-nav button{min-height:54px}}
+
+
+/* Desktop conversation polish and always-visible call actions */
+.dashboard-shell .conversation{background:radial-gradient(ellipse at 78% 18%,#e6f6ed 0,transparent 38%),linear-gradient(145deg,#f8fbf9 0%,#eef6f1 100%)}
+.dashboard-shell .chat-head{position:relative;z-index:2;min-height:76px;padding-right:190px;background:rgba(255,255,255,.94);backdrop-filter:blur(16px);border-bottom:1px solid #e5eee8}
+.dashboard-shell .chat-head .chat-title b{font-size:14px;letter-spacing:-.2px;color:#183b2b}
+.dashboard-shell .chat-head .chat-title small{display:flex;align-items:center;gap:6px;font-size:11px}
+.dashboard-shell .chat-head .chat-title small:has(+*){color:#16875b}
+.dashboard-shell .messages{background-image:radial-gradient(#b9d8c6 0.65px,transparent .65px);background-size:22px 22px}
+.dashboard-shell .bubble{border:1px solid #e7efe9;box-shadow:0 5px 18px #143c2510;transition:transform .18s ease,box-shadow .18s ease}
+.dashboard-shell .bubble:hover{transform:translateY(-1px);box-shadow:0 9px 24px #143c2516}
+.dashboard-shell .bubble.mine{background:linear-gradient(135deg,#e0f7e9,#d4f1e2);border-color:#cdebd9}
+.dashboard-shell .composer{position:relative;z-index:2;gap:12px;padding:14px 20px;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-top:1px solid #e5eee8}
+.dashboard-shell .composer input{border-radius:22px;background:#f4f8f5;border-color:#e3ede6;padding:13px 17px}
+.dashboard-shell .composer>button:last-child{border-radius:22px;min-width:84px;background:linear-gradient(135deg,#087b4c,#18b978);box-shadow:0 5px 15px #0a966033}
+.dashboard-shell .call-start-buttons{position:fixed;top:91px;right:22px;z-index:28;display:flex;align-items:center;gap:9px;padding:5px;border:1px solid #e8f0eb;border-radius:16px;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);box-shadow:0 7px 22px #173b2b12}
+.dashboard-shell .call-start-buttons button{width:38px;height:38px;display:grid;place-items:center;padding:0;border:0;border-radius:12px;background:#edf7f1;color:#138454;box-shadow:none;transition:transform .16s ease,background .16s ease}
+.dashboard-shell .call-start-buttons button:hover:not(:disabled){transform:translateY(-2px);background:#dff2e6}
+.dashboard-shell .call-start-buttons .voice-call-button{background:#e4f5eb;color:#087b4c}
+.dashboard-shell .call-start-buttons .video-call-button{background:#e9f1ff;color:#3478c9}
+.dashboard-shell .call-start-buttons button:disabled{opacity:.45;cursor:not-allowed}
+.dashboard-shell .chat-head .avatar{box-shadow:0 0 0 3px #e6f5eb}
+.dashboard-shell .chat-head .chat-title small{color:#16875b}
+.theme-dark.dashboard-shell .chat-head{background:rgba(23,35,28,.95);border-color:#293a30}
+.theme-dark.dashboard-shell .chat-head .chat-title b{color:#e4f1e8}
+.theme-dark.dashboard-shell .conversation{background:radial-gradient(ellipse at 78% 18%,#1b3828 0,transparent 38%),linear-gradient(145deg,#101a14,#17251c)}
+.theme-dark.dashboard-shell .messages{background-image:radial-gradient(#385642 0.65px,transparent .65px)}
+.theme-dark.dashboard-shell .composer{background:rgba(23,35,28,.96);border-color:#293a30}
+.theme-dark.dashboard-shell .composer input{background:#101a14;border-color:#34473a;color:#edf6f0}
+.theme-dark.dashboard-shell .call-start-buttons{background:rgba(23,35,28,.96);border-color:#34483a}
+.theme-dark.dashboard-shell .call-start-buttons button{background:#203d2c;color:#9be5b7}
+@media(max-width:720px){
+ .dashboard-shell .chat-head{padding-right:150px;min-height:66px}
+ .dashboard-shell .call-start-buttons{top:72px;right:8px;gap:5px;padding:3px;border-radius:13px}
+ .dashboard-shell .call-start-buttons button{width:34px;height:34px;border-radius:10px}
+ .dashboard-shell .chat-head .chat-title b{font-size:12px}
+}

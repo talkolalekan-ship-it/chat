@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageCircle, CircleDot, Phone, Users, UsersRound, Plus, Search, Settings, UserRound, ShieldCheck, Video, Image as ImageIcon, X, Sun, Moon, Bell, PhoneCall } from "lucide-react";
+import { MessageCircle, CircleDot, Phone, Users, UsersRound, Plus, Search, Settings, UserRound, ShieldCheck, Video, Image as ImageIcon, X, Sun, Moon, Bell, PhoneCall, ArrowDownLeft, ArrowUpRight, PhoneMissed } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import CallPanel from "@/components/call-panel";
-import { addContact,createGroup,getChats,getMessages,getGroups,getGroupMessages,sendMessage,sendGroupMessage,publishStatus,publishMediaStatus,sendAttachment,getStatuses,editMessage,deleteMessage,toggleReaction,searchUsers,blockUser,reportUser,updateProfile,updateProfilePhoto,manageGroupMember,forwardMessage,heartbeat,getUserPresence,setTypingStatus,getTypingStatus,searchMessages } from "@/app/actions/chat";
+import { addContact,createGroup,getChats,getMessages,getGroups,getGroupMessages,sendMessage,sendGroupMessage,publishStatus,publishMediaStatus,sendAttachment,getStatuses,editMessage,deleteMessage,toggleReaction,searchUsers,blockUser,reportUser,updateProfile,updateProfilePhoto,manageGroupMember,forwardMessage,heartbeat,getUserPresence,setTypingStatus,getTypingStatus,searchMessages,getCallHistory } from "@/app/actions/chat";
 type Person={id:string;name:string;image:string|null;lastBody:string|null;lastAt:Date|null;unreadCount?:number};
 type SearchPerson={id:string;name:string;email:string;phoneNumber:string|null;image:string|null;about:string|null};
 type MessageSearchResult={id:number;body:string;createdAt:Date;senderId:string};
@@ -11,8 +11,9 @@ type Group={id:number;name:string;description:string|null;createdAt:Date};
 type Message={id:number;body:string;replyToId?:number|null;fromMe:boolean;createdAt:string;read:boolean;edited?:boolean;deleted?:boolean;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;reactions?:{emoji:string;userId:string}[]};
 type GroupMessage={id:number;body:string;replyToId?:number|null;fromMe:boolean;senderName:string;createdAt:string;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;edited?:boolean;deleted?:boolean;reactions?:{emoji:string;userId:string}[]};
 type Status={id:number;userId:string;name:string;text:string|null;mediaUrl?:string|null;mediaType?:string|null;own:boolean;createdAt:string;expiresAt:string};
+type CallHistoryItem={id:number;partnerId:string;partnerName:string;kind:string;status:string;direction:string;createdAt:Date};
 export default function ChatHome({me}:{me:{id:string;name:string;email:string}}){
- const [dashboard,setDashboard]=useState<"chats"|"updates"|"calls"|"contacts"|"communities">("chats");const [showQuickAdd,setShowQuickAdd]=useState(false);
+ const [dashboard,setDashboard]=useState<"chats"|"updates"|"calls"|"contacts"|"communities">("chats");const [showQuickAdd,setShowQuickAdd]=useState(false);const [chatFilter,setChatFilter]=useState<"all"|"unread"|"groups">("all");const [callHistory,setCallHistory]=useState<CallHistoryItem[]>([]);
  const [chats,setChats]=useState<Person[]>([]);const [presence,setPresence]=useState<{online:boolean;lastSeen:string|null}>({online:false,lastSeen:null});const [typing,setTyping]=useState(false);const [groups,setGroups]=useState<Group[]>([]);
  const [active,setActive]=useState<Person|null>(null);const [activeGroup,setActiveGroup]=useState<Group|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);const [groupMessages,setGroupMessages]=useState<GroupMessage[]>([]);
@@ -21,7 +22,10 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  const refreshChats=useCallback(async()=>{try{setChats(await getChats() as Person[]);setGroups(await getGroups() as Group[])}catch{}},[]);
  const refreshMessages=useCallback(async()=>{if(active){try{setMessages(await getMessages(active.id))}catch{}}else if(activeGroup){try{setGroupMessages(await getGroupMessages(activeGroup.id))}catch{}}},[active,activeGroup]);
  const refreshStatuses=useCallback(async()=>{try{setStatuses(await getStatuses() as Status[])}catch{}},[]);
+ const refreshCallHistory=useCallback(async()=>{try{setCallHistory(await getCallHistory() as CallHistoryItem[])}catch{}},[]);
+ const visibleChats=chatFilter==="unread"?chats.filter(person=>(person.unreadCount||0)>0):chats;
  useEffect(()=>{refreshChats();refreshStatuses();const saved=localStorage.getItem("chat-theme");if(saved==="dark"||saved==="light")setTheme(saved)},[refreshChats,refreshStatuses]);
+ useEffect(()=>{if(dashboard==="calls")void refreshCallHistory()},[dashboard,refreshCallHistory]);
  useEffect(()=>{if(!("serviceWorker" in navigator))return; navigator.serviceWorker.getRegistration("/sw.js").then(reg=>reg?.pushManager.getSubscription()).then(sub=>setPushEnabled(!!sub)).catch(()=>{})},[]);
  useEffect(()=>{heartbeat();const timer=setInterval(()=>heartbeat(),20000);return()=>clearInterval(timer)},[]);
  useEffect(()=>{if(!active){setPresence({online:false,lastSeen:null});setTyping(false);return}const check=()=>getUserPresence(active.id).then(setPresence).catch(()=>{});check();const timer=setInterval(check,10000);return()=>clearInterval(timer)},[active]);
@@ -107,9 +111,9 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
    </div>
    {dashboard==="chats"?<>
     <form className="dashboard-search" onSubmit={e=>{e.preventDefault();setDashboard("contacts");void runSearch(e as unknown as FormEvent)}}><Search/><input placeholder="Search chats and people" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}/></form>
-    <div className="filter-pills"><span className="selected">All chats</span><span>Unread</span><span>Groups</span></div>
+    <div className="filter-pills"><button type="button" className={chatFilter==="all"?"selected":""} onClick={()=>setChatFilter("all")}>All chats</button><button type="button" className={chatFilter==="unread"?"selected":""} onClick={()=>setChatFilter("unread")}>Unread</button><button type="button" className={chatFilter==="groups"?"selected":""} onClick={()=>setChatFilter("groups")}>Groups</button></div>
     <div className="section-label">RECENT CONVERSATIONS</div>
-    <div className="people dashboard-people">{chats.map(p=><button key={p.id} className={"person "+(active?.id===p.id?"selected":"")} onClick={()=>openPerson(p)}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>{p.lastBody||"Start a conversation"}</small></span>{p.unreadCount?<i className="unread-count">{p.unreadCount}</i>:null}</button>)}{!chats.length&&<p className="empty">No conversations yet. Use + to start a chat.</p>}</div>
+    <div className="people dashboard-people">{chatFilter==="groups"?groups.map(g=><button key={g.id} className="person" onClick={()=>openGroup(g)}><span className="avatar group-avatar"><UsersRound/></span><span className="person-copy"><b>{g.name}</b><small>{g.description||"Group conversation"}</small></span></button>):visibleChats.map(p=><button key={p.id} className={"person "+(active?.id===p.id?"selected":"")} onClick={()=>openPerson(p)}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>{p.lastBody||"Start a conversation"}</small></span>{p.unreadCount?<i className="unread-count">{p.unreadCount}</i>:null}</button>)}{chatFilter==="groups"&&!groups.length?<p className="empty">No groups yet. Use + to create one.</p>:chatFilter!=="groups"&&!visibleChats.length?<p className="empty">{chatFilter==="unread"?"No unread chats. You are all caught up.":"No conversations yet. Use + to start a chat."}</p>:null}</div>
    </>:null}
    {dashboard==="updates"?<>
     <div className="feature-card update-card"><div className="feature-icon blue"><CircleDot/></div><div><b>Share a moment</b><small>Post a text, photo or video that lasts 24 hours.</small></div><button onClick={newStatus}>Text</button><label title="Add photo or video"><ImageIcon/><input type="file" accept="image/*,video/*" onChange={handleStatusMedia} hidden/></label></div>
@@ -118,9 +122,10 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
    </>:null}
    {dashboard==="calls"?<>
     <div className="feature-card call-card-intro"><div className="feature-icon red"><PhoneCall/></div><div><b>Stay connected</b><small>Voice and video calls with your contacts.</small></div></div>
+    <div className="section-label">RECENT CALLS</div>
+    <div className="call-history-list">{callHistory.map(item=><div className="call-history-item" key={item.id}><span className={"call-direction "+(item.status==="missed"||item.status==="rejected"?"missed":"")}>{item.status==="missed"||item.status==="rejected"?<PhoneMissed size={18}/>:item.direction==="outgoing"?<ArrowUpRight size={18}/>:<ArrowDownLeft size={18}/>}</span><div className="call-history-copy"><b>{item.partnerName}</b><small>{item.kind==="video"?"Video call":"Voice call"} · {item.status} · {new Date(item.createdAt).toLocaleDateString()}</small></div><button title={"Call "+item.partnerName} aria-label={"Call "+item.partnerName} onClick={()=>{openPerson(chats.find(person=>person.id===item.partnerId)||{id:item.partnerId,name:item.partnerName,image:null,lastBody:null,lastAt:null});setDashboard("chats");setNotice("Choose the phone or video icon at the top of the conversation to start your call.")}}><Phone size={17}/></button></div>)}{!callHistory.length?<p className="empty">Your recent calls will appear here.</p>:null}</div>
     <div className="section-label">START A CALL</div>
-    {chats.map(p=><div className="person call-person" key={p.id}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>Call this contact</small></span><button title={"Voice call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the green phone button to start a voice call.")}}><Phone size={17}/></button><button title={"Video call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the video button to start a video call.")}}><Video size={17}/></button></div>)}
-    <p className="empty">Your recent call history is available from the History control when a conversation is open.</p>
+    {chats.map(p=><div className="person call-person" key={p.id}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>Choose a call type</small></span><button title={"Voice call "+p.name} aria-label={"Voice call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the phone action at the top of this conversation to start your call.")}}><Phone size={17}/></button><button title={"Video call "+p.name} aria-label={"Video call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the video action at the top of this conversation to start your video call.")}}><Video size={17}/></button></div>)}
    </>:null}
    {dashboard==="contacts"?<>
     <form className="dashboard-search" onSubmit={runSearch}><Search/><input placeholder="Find people by name or phone" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}/><button aria-label="Search people"><Search size={17}/></button></form>
