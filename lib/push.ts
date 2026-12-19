@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { pushSubscriptions } from "@/lib/db/schema";
 
-type PushPayload = { title: string; body: string; url?: string; tag?: string; kind?: "message" | "call" | "group" };
+type PushPayload = { title: string; body: string; url?: string; tag?: string; ttlSeconds?: number; kind?: "message" | "call" | "group" };
 
 function configured() {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
@@ -26,7 +26,7 @@ export async function sendPushToUser(userId: string, payload: PushPayload) {
         await webpush.sendNotification(
           { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } },
           JSON.stringify(payload),
-          { TTL: 60 * 60, urgency: payload.kind === "call" ? "high" : "normal" }
+          { TTL: payload.ttlSeconds ?? 60 * 60, urgency: payload.kind === "call" ? "high" : "normal" }
         );
         await db.update(pushSubscriptions).set({ updatedAt: new Date() }).where(eq(pushSubscriptions.id, device.id));
       } catch (error) {

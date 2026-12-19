@@ -1,11 +1,14 @@
 "use server";
 import { createHmac } from "node:crypto";
 import { headers } from "next/headers";
-import { and, asc, count, desc, eq, exists, gt, ilike, inArray, isNull, or } from "drizzle-orm";
+import { after } from "next/server";
+import { and, asc, desc, eq, exists, gt, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, messageReactions, messages, statuses, typingStates, user, userPresence, userReports } from "@/lib/db/schema";
 import { sendPushToUser } from "@/lib/push";
+import { CALL_RING_TIMEOUT_MS } from "@/lib/call-settings";
 
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -17,34 +20,89 @@ async function directBlocked(a:string,b:string){
     .where(or(and(eq(blockedUsers.blockerId,a),eq(blockedUsers.blockedId,b)),and(eq(blockedUsers.blockerId,b),eq(blockedUsers.blockedId,a)))).limit(1);
   return !!blocked;
 }
+const MESSAGE_PAGE_SIZE = 80;
+const pageCursor = alias(messages, "page_cursor");
+
+async function notifyAfterSend(task: () => Promise<unknown>) {
+  const bestEffort = async () => { try { await task(); } catch {} };
+  // Delivery depends on the committed message, not on a device push service.
+  // Next/Vercel keep the invocation alive for this work after responding.
+  try { after(bestEffort); }
+  catch { await bestEffort(); } // Preserve push when invoked outside a Next request.
+}
+
+async function reactionsByMessage(ids: number[]) {
+  const byMessage = new Map<number, {emoji:string;userId:string}[]>();
+  if (!ids.length) return byMessage;
+  const rows = await db.select({
+    messageId: messageReactions.messageId, emoji: messageReactions.emoji, userId: messageReactions.userId,
+  }).from(messageReactions).where(inArray(messageReactions.messageId, ids));
+  for (const {messageId, ...reaction} of rows) {
+    const previous = byMessage.get(messageId);
+    if (previous) previous.push(reaction);
+    else byMessage.set(messageId, [reaction]);
+  }
+  return byMessage;
+}
+
 export async function getChats() {
   const me = await currentUser();
-  const rows = await db.select({
-    id:user.id, name:user.name, image:user.image, lastBody:messages.body,
-    lastAt:messages.createdAt
-  }).from(user).leftJoin(contacts, and(eq(contacts.contactUserId,user.id),eq(contacts.userId,me)))
-    .leftJoin(messages, or(and(eq(messages.senderId,me),eq(messages.recipientId,user.id)),and(eq(messages.senderId,user.id),eq(messages.recipientId,me))))
-    .where(or(eq(contacts.userId,me),eq(messages.senderId,me),eq(messages.recipientId,me)))
-    .orderBy(asc(user.name),desc(messages.createdAt)).limit(500);
-  const blocked=await db.select({blockerId:blockedUsers.blockerId,blockedId:blockedUsers.blockedId}).from(blockedUsers).where(or(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,me)));
-  const blockedIds=new Set(blocked.map(b=>b.blockerId===me?b.blockedId:b.blockerId));
-  const map = new Map<string, typeof rows[number]>();
-  // Rows are ordered newest-first within each person, so keep the newest
-  // conversation preview instead of allowing an older joined message to overwrite it.
-  for (const row of rows) if (row.id !== me && !blockedIds.has(row.id) && !map.has(row.id)) map.set(row.id,row);
-  const unread=await db.select({senderId:messages.senderId,total:count(messages.id)}).from(messages).where(and(eq(messages.recipientId,me),isNull(messages.readAt))).groupBy(messages.senderId);
-  const unreadMap=new Map(unread.map(item=>[item.senderId,Number(item.total)]));
-  return [...map.values()]
-    .map(person=>({...person,unreadCount:unreadMap.get(person.id)||0}))
-    .sort((a,b)=>(b.lastAt?.getTime()??0)-(a.lastAt?.getTime()??0)||a.name.localeCompare(b.name));
+  // Build one row per conversation before applying the list cap. A busy
+  // conversation should never crowd quieter contacts out of the list.
+  const {rows} = await db.execute<{
+    id:string; name:string; image:string|null; lastBody:string|null; lastAt:Date|string|null; unreadCount:number;
+  }>(sql`
+    WITH direct_messages AS (
+      SELECT m."recipientId" AS partner_id, m.id, m.body, m."createdAt" AS sent_at, FALSE AS unread
+        FROM messages m
+        WHERE m."senderId" = ${me} AND m."recipientId" IS NOT NULL AND m."recipientId" <> ${me}
+      UNION ALL
+      SELECT m."senderId", m.id, m.body, m."createdAt", m."readAt" IS NULL
+        FROM messages m
+        WHERE m."recipientId" = ${me} AND m."senderId" <> ${me}
+    ), latest AS (
+      SELECT DISTINCT ON (partner_id)
+        partner_id, body, sent_at,
+        count(*) FILTER (WHERE unread) OVER (PARTITION BY partner_id)::int AS unread_count
+      FROM direct_messages
+      ORDER BY partner_id, sent_at DESC, id DESC
+    ), partners AS (
+      SELECT partner_id FROM latest
+      UNION
+      SELECT c."contactUserId" FROM contacts c WHERE c."userId" = ${me}
+    )
+    SELECT u.id, u.name, u.image, l.body AS "lastBody",
+      l.sent_at AT TIME ZONE 'UTC' AS "lastAt", COALESCE(l.unread_count, 0) AS "unreadCount"
+    FROM partners p
+    JOIN "user" u ON u.id = p.partner_id
+    LEFT JOIN latest l ON l.partner_id = p.partner_id
+    WHERE p.partner_id <> ${me} AND NOT EXISTS (
+      SELECT 1 FROM blocked_users b WHERE
+        (b."blockerId" = ${me} AND b."blockedId" = p.partner_id) OR
+        (b."blockedId" = ${me} AND b."blockerId" = p.partner_id)
+    )
+    ORDER BY l.sent_at DESC NULLS LAST, u.name, u.id
+    LIMIT 500
+  `);
+  return rows.map(row => ({ ...row, lastAt: row.lastAt === null ? null : new Date(row.lastAt) }));
 }
-export async function getMessages(partnerId:string) {
+
+export async function getMessages(partnerId:string, beforeId?:number) {
   const me=await currentUser();
-  await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,partnerId),eq(messages.recipientId,me),isNull(messages.readAt)));
-  const rows=await db.select().from(messages).where(or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me)))).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
-  const ids=rows.map(m=>m.id);
-  const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
+  if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
+  if (beforeId === undefined) {
+    await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,partnerId),eq(messages.recipientId,me),isNull(messages.readAt)));
+  }
+  const rows=await db.select().from(messages).where(and(
+    or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me))),
+    beforeId === undefined ? undefined : sql`(${messages.createdAt}, ${messages.id}) < (${
+      db.select({sentAt:pageCursor.createdAt,id:pageCursor.id}).from(pageCursor).where(and(eq(pageCursor.id,beforeId),
+        or(and(eq(pageCursor.senderId,me),eq(pageCursor.recipientId,partnerId)),and(eq(pageCursor.senderId,partnerId),eq(pageCursor.recipientId,me))),
+      ))
+    })`,
+  )).orderBy(desc(messages.createdAt),desc(messages.id)).limit(MESSAGE_PAGE_SIZE);
+  const reactions = await reactionsByMessage(rows.map(m=>m.id));
+  return rows.reverse().map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.get(m.id)??[]}));
 }
 export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number) {
   const me=await currentUser(); const body=bodyInput.trim();
@@ -54,7 +112,7 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
   if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
   await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
-  await sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"});
+  await notifyAfterSend(() => sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"}));
   return {ok:true};
 }
 export async function addContact(phoneInput:string) {
@@ -84,17 +142,20 @@ export async function getGroups() {
     .where(eq(groupMembers.userId,me)).orderBy(desc(chatGroups.updatedAt));
   return rows;
 }
-export async function getGroupMessages(groupId:number) {
+export async function getGroupMessages(groupId:number, beforeId?:number) {
   const me=await currentUser();
+  if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return [];
   const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName,replyToId:messages.replyToId,editedAt:messages.editedAt,deletedAt:messages.deletedAt})
     .from(messages).innerJoin(user,eq(user.id,messages.senderId))
-    .where(eq(messages.groupId,groupId)).orderBy(asc(messages.createdAt),asc(messages.id)).limit(500);
-  const ids=rows.map(m=>m.id);
-  const reactions=ids.length?await db.select().from(messageReactions).where(inArray(messageReactions.messageId,ids)):[];
-  return rows.map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.filter(r=>r.messageId===m.id).map(r=>({emoji:r.emoji,userId:r.userId}))}));
+    .where(and(eq(messages.groupId,groupId),beforeId === undefined ? undefined : sql`(${messages.createdAt}, ${messages.id}) < (${
+      db.select({sentAt:pageCursor.createdAt,id:pageCursor.id}).from(pageCursor).where(and(eq(pageCursor.id,beforeId),eq(pageCursor.groupId,groupId)))
+    })`))
+    .orderBy(desc(messages.createdAt),desc(messages.id)).limit(MESSAGE_PAGE_SIZE);
+  const reactions = await reactionsByMessage(rows.map(m=>m.id));
+  return rows.reverse().map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.get(m.id)??[]}));
 }
 export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number) {
   const me=await currentUser(); const body=bodyInput.trim();
@@ -105,8 +166,10 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
   if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}
   await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
-  const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
-  await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+groupId,kind:"group"})));
+  await notifyAfterSend(async () => {
+    const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
+    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+groupId,kind:"group"})));
+  });
   return {ok:true};
 }
 export async function publishStatus(textInput:string,privacyInput:"everyone"|"contacts"="contacts") {
@@ -268,20 +331,47 @@ export async function updateProfilePhoto(imageInput:string) {
 
 export async function startCall(calleeId:string,kind:"audio"|"video") {
   const callerId=await currentUser();
+  if(kind!=="audio"&&kind!=="video")return {ok:false,error:"Select voice or video calling."};
   if(callerId===calleeId||await directBlocked(callerId,calleeId))return {ok:false,error:"This contact is unavailable."};
   const [callee]=await db.select({id:user.id}).from(user).where(eq(user.id,calleeId)).limit(1);
   if(!callee)return {ok:false,error:"Contact not found."};
-  const [existing]=await db.select({id:calls.id}).from(calls).where(and(or(eq(calls.callerId,callerId),eq(calls.calleeId,callerId)),or(eq(calls.callerId,calleeId),eq(calls.calleeId,calleeId)),eq(calls.status,"ringing"))).limit(1);
-  if(existing)return {ok:false,error:"One of you is already receiving a call."};
-  const [call]=await db.insert(calls).values({callerId,calleeId,kind,status:"ringing"}).returning({id:calls.id});
-  await sendPushToUser(calleeId,{title:"Incoming "+(kind==="video"?"video":"voice")+" call",body:"You are receiving a call.",url:"/",tag:"chat-call-"+call.id,kind:"call"});
-  return {ok:true,callId:call.id};
+  return db.transaction(async tx=>{
+    const [first,second]=[callerId,calleeId].sort();
+    // Serialize crossed attempts for the same pair without locking unrelated chats.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${first}),hashtext(${second}))`);
+    const freshSince=new Date(Date.now()-CALL_RING_TIMEOUT_MS);
+    const [existing]=await tx.select({id:calls.id}).from(calls).where(and(
+      or(and(eq(calls.callerId,callerId),eq(calls.calleeId,calleeId)),and(eq(calls.callerId,calleeId),eq(calls.calleeId,callerId))),
+      eq(calls.status,"ringing"),
+      gt(calls.createdAt,freshSince)
+    )).limit(1);
+    if(existing)return {ok:false,error:"One of you is already receiving a call."};
+    const [call]=await tx.insert(calls).values({callerId,calleeId,kind,status:"ringing"}).returning({id:calls.id});
+    return {ok:true,callId:call.id};
+  });
 }
 export async function getIncomingCalls() {
   const me=await currentUser();
   return db.select({id:calls.id,callerId:calls.callerId,callerName:user.name,kind:calls.kind,createdAt:calls.createdAt})
     .from(calls).innerJoin(user,eq(user.id,calls.callerId))
-    .where(and(eq(calls.calleeId,me),eq(calls.status,"ringing"))).orderBy(desc(calls.createdAt)).limit(5);
+    .where(and(eq(calls.calleeId,me),eq(calls.status,"ringing"),gt(calls.createdAt,new Date(Date.now()-CALL_RING_TIMEOUT_MS)),
+      exists(db.select({id:callSignals.id}).from(callSignals).where(and(eq(callSignals.callId,calls.id),eq(callSignals.kind,"offer"))))
+    )).orderBy(desc(calls.createdAt)).limit(5);
+}
+export async function acknowledgeIncomingCall(callId:number) {
+  const me=await currentUser();
+  if (!Number.isInteger(callId)) return;
+  await db.transaction(async tx=>{
+    const [call]=await tx.select({id:calls.id,callerId:calls.callerId}).from(calls).where(and(
+      eq(calls.id,callId),eq(calls.calleeId,me),eq(calls.status,"ringing"),
+      gt(calls.createdAt,new Date(Date.now()-CALL_RING_TIMEOUT_MS))
+    )).for("update").limit(1);
+    if(!call)return;
+    const [seen]=await tx.select({id:callSignals.id}).from(callSignals).where(and(
+      eq(callSignals.callId,call.id),eq(callSignals.senderId,me),eq(callSignals.kind,"status"),eq(callSignals.payload,'{"status":"ringing"}')
+    )).limit(1);
+    if(!seen)await tx.insert(callSignals).values({callId:call.id,senderId:me,recipientId:call.callerId,kind:"status",payload:'{"status":"ringing"}'});
+  });
 }
 export async function getCallSignals(callId:number,afterId:number) {
   const me=await currentUser();
@@ -292,30 +382,43 @@ export async function getCallSignals(callId:number,afterId:number) {
 }
 export async function sendCallSignal(input:{callId:number;kind:"offer"|"answer"|"ice";payload:string}) {
   const me=await currentUser();
-  if(!Number.isInteger(input.callId)||!["offer","answer","ice"].includes(input.kind)||input.payload.length>16000)return {ok:false,error:"Invalid call signal."};
+  if(!Number.isInteger(input.callId)||!["offer","answer","ice"].includes(input.kind)||typeof input.payload!=="string"||input.payload.length>16000)return {ok:false,error:"Invalid call signal."};
   let parsed:unknown;try{parsed=JSON.parse(input.payload)}catch{return {ok:false,error:"Invalid call signal payload."}}
   if(!parsed||typeof parsed!=="object")return {ok:false,error:"Invalid call signal payload."};
+  if(input.kind==="ice"){
+    if(!("candidate" in parsed)||typeof parsed.candidate!=="string")return {ok:false,error:"Invalid connection candidate."};
+  } else if (!("type" in parsed)||parsed.type!==input.kind||!("sdp" in parsed)||typeof parsed.sdp!=="string") {
+    return {ok:false,error:"Invalid call description."};
+  }
   const [call]=await db.select().from(calls).where(eq(calls.id,input.callId)).limit(1);
-  if(!call||(call.callerId!==me&&call.calleeId!==me)||!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call is no longer active."};
+  if(!call||(call.callerId!==me&&call.calleeId!==me)||!["ringing","accepted"].includes(call.status)
+    ||(call.status==="ringing"&&call.createdAt.getTime()<=Date.now()-CALL_RING_TIMEOUT_MS))return {ok:false,error:"Call is no longer active."};
+  if((input.kind==="offer"&&call.callerId!==me)||(input.kind==="answer"&&(call.calleeId!==me||call.status!=="accepted")))return {ok:false,error:"Invalid signaling action."};
   const recipientId=call.callerId===me?call.calleeId:call.callerId;
   await db.insert(callSignals).values({callId:call.id,senderId:me,recipientId,kind:input.kind,payload:input.payload});
+  if(input.kind==="offer"){
+    await sendPushToUser(recipientId,{title:"Incoming "+(call.kind==="video"?"video":"voice")+" call",body:"You are receiving a call.",url:"/",tag:"chat-call-"+call.id,kind:"call",ttlSeconds:Math.ceil(CALL_RING_TIMEOUT_MS/1000)});
+  }
   return {ok:true};
 }
-export async function updateCallStatus(callId:number,status:"accepted"|"rejected"|"ended") {
+export async function updateCallStatus(callId:number,status:"accepted"|"rejected"|"ended"|"missed") {
   const me=await currentUser();
-  const [call]=await db.select().from(calls).where(eq(calls.id,callId)).limit(1);
-  if(!call||(call.callerId!==me&&call.calleeId!==me))return {ok:false,error:"Call not found."};
-  if(status==="accepted"||status==="rejected"){
-    if(call.calleeId!==me||call.status!=="ringing")return {ok:false,error:"This call cannot be answered."};
-    await db.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));
-    await db.insert(callSignals).values({callId,senderId:me,recipientId:call.callerId,kind:"status",payload:JSON.stringify({status})});
-    if(status==="rejected")await sendPushToUser(call.callerId,{title:"Missed call",body:"You have a missed call.",url:"/",tag:"chat-missed-call-"+call.id,kind:"call"});
-  }else{
-    if(!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call already ended."};
-    await db.update(calls).set({status:"ended",endedAt:new Date()}).where(eq(calls.id,callId));
+  if(!Number.isInteger(callId)||!["accepted","rejected","ended","missed"].includes(status))return {ok:false,error:"Invalid call status."};
+  const result=await db.transaction(async tx=>{
+    const [call]=await tx.select().from(calls).where(eq(calls.id,callId)).for("update").limit(1);
+    if(!call||(call.callerId!==me&&call.calleeId!==me))return {ok:false,error:"Call not found."};
+    if(status==="accepted"||status==="rejected"){
+      if(call.calleeId!==me||call.status!=="ringing"||call.createdAt.getTime()<=Date.now()-CALL_RING_TIMEOUT_MS)return {ok:false,error:"This call is no longer ringing."};
+    }else if(status==="missed"){
+      if(call.callerId!==me||call.status!=="ringing")return {ok:false,error:"This call is no longer ringing."};
+    }else if(!["ringing","accepted"].includes(call.status))return {ok:false,error:"Call already ended."};
+    await tx.update(calls).set({status,...(status==="accepted"?{answeredAt:new Date()}:{endedAt:new Date()})}).where(eq(calls.id,callId));
     const other=call.callerId===me?call.calleeId:call.callerId;
-    await db.insert(callSignals).values({callId,senderId:me,recipientId:other,kind:"status",payload:JSON.stringify({status:"ended"})});
-  }
+    await tx.insert(callSignals).values({callId,senderId:me,recipientId:other,kind:"status",payload:JSON.stringify({status})});
+    return {ok:true,other};
+  });
+  if(result.ok&&status==="missed"&&result.other)await sendPushToUser(result.other,{title:"Missed call",body:"You have a missed call.",url:"/",tag:"chat-missed-call-"+callId,kind:"call"});
+  if(!result.ok)return {ok:false,error:result.error};
   return {ok:true};
 }
 export async function getCallHistory() {
@@ -326,7 +429,7 @@ export async function getCallHistory() {
   const partnerIds=[...new Set(rows.map(row=>row.callerId===me?row.calleeId:row.callerId))];
   const partners=partnerIds.length?await db.select({id:user.id,name:user.name}).from(user).where(inArray(user.id,partnerIds)):[];
   const names=new Map(partners.map(p=>[p.id,p.name]));
-  return rows.map(row=>({...row,partnerId:row.callerId===me?row.calleeId:row.callerId,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
+  return rows.map(row=>({...row,status:row.status==="ringing"&&row.createdAt.getTime()<=Date.now()-CALL_RING_TIMEOUT_MS?"missed":row.status,partnerId:row.callerId===me?row.calleeId:row.callerId,partnerName:names.get(row.callerId===me?row.calleeId:row.callerId)||"Unknown contact",direction:row.callerId===me?"outgoing":"incoming"}));
 }
 
 export async function getCallIceServers() {

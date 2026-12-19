@@ -7,13 +7,20 @@ export async function GET(request: Request) {
   if (!session?.user) return new Response("Unauthorized", { status: 401 });
   const userId = session.user.id;
   let lastId = 0, lastSignalId = 0, lastCallId = 0;
+  // Database columns are quoted camelCase. Keep participant checks in SQL
+  // and never include private message or signaling payloads in the stream.
+  const visibleMessage = `(m."senderId" = $1 OR m."recipientId" = $1 OR EXISTS (
+    SELECT 1 FROM group_members gm WHERE gm."groupId" = m."groupId" AND gm."userId" = $1
+  ))`;
   try {
-    const initial = await pool.query("SELECT COALESCE(MAX(m.id), 0)::int AS max_id FROM messages m WHERE m.senderId = $1 OR m.recipientId = $1 OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.groupId = m.groupId AND gm.userId = $1)", [userId]);
-    lastId = initial.rows[0]?.max_id ?? 0;
-    const signals = await pool.query("SELECT COALESCE(MAX(id), 0)::int AS max_id FROM call_signals WHERE recipientId = $1", [userId]);
-    lastSignalId = signals.rows[0]?.max_id ?? 0;
-    const callRows = await pool.query("SELECT COALESCE(MAX(id), 0)::int AS max_id FROM calls WHERE calleeId = $1", [userId]);
-    lastCallId = callRows.rows[0]?.max_id ?? 0;
+    const initial = await pool.query(`SELECT
+      (SELECT COALESCE(MAX(m.id), 0)::int FROM messages m WHERE ${visibleMessage}) AS message_id,
+      (SELECT COALESCE(MAX(id), 0)::int FROM call_signals WHERE "recipientId" = $1) AS signal_id,
+      (SELECT COALESCE(MAX(id), 0)::int FROM calls WHERE "calleeId" = $1) AS call_id`, [userId]);
+    const cursor = initial.rows[0];
+    lastId = cursor?.message_id ?? 0;
+    lastSignalId = cursor?.signal_id ?? 0;
+    lastCallId = cursor?.call_id ?? 0;
   } catch {
     return new Response("Event service unavailable", { status: 503 });
   }
@@ -29,25 +36,36 @@ export async function GET(request: Request) {
         if (checking || closed) return;
         checking = true;
         try {
-          const result = await pool.query(
-            "SELECT m.id FROM messages m WHERE m.id > $1 AND (m.senderId = $2 OR m.recipientId = $2 OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.groupId = m.groupId AND gm.userId = $2)) ORDER BY m.id ASC LIMIT 100",
-            [lastId, userId]
-          );
-          for (const row of result.rows) {
-            lastId = Math.max(lastId, Number(row.id));
-            emit("id: " + lastId + "\nevent: message\ndata: {\"id\":" + lastId + "}\n\n");
+          const { rows } = await pool.query<{
+            messages: {id:number;incoming:boolean}[];
+            signals: {id:number;call_id:number}[];
+            calls: {id:number}[];
+          }>(`SELECT
+            ARRAY(SELECT row_to_json(recent) FROM (
+              SELECT m.id, (m."senderId" <> $1) AS incoming FROM messages m
+              WHERE m.id > $2 AND ${visibleMessage} ORDER BY m.id ASC LIMIT 100
+            ) recent) AS messages,
+            ARRAY(SELECT row_to_json(recent) FROM (
+              SELECT id, "callId" AS call_id FROM call_signals
+              WHERE "recipientId" = $1 AND id > $3 ORDER BY id ASC LIMIT 100
+            ) recent) AS signals,
+            ARRAY(SELECT row_to_json(recent) FROM (
+              SELECT id FROM calls WHERE "calleeId" = $1 AND id > $4 AND status = 'ringing'
+              ORDER BY id ASC LIMIT 10
+            ) recent) AS calls`, [userId,lastId,lastSignalId,lastCallId]);
+          for (const row of rows[0].messages) {
+            lastId = row.id;
+            emit("event: message\ndata: " + JSON.stringify(row) + "\n\n");
           }
-          const signals = await pool.query("SELECT id, callId FROM call_signals WHERE recipientId = $1 AND id > $2 ORDER BY id ASC LIMIT 100", [userId,lastSignalId]);
-          for (const row of signals.rows) {
-            lastSignalId = Math.max(lastSignalId,Number(row.id));
-            emit("id: signal-" + lastSignalId + "\nevent: call\ndata: {\"callId\":" + Number(row.callId) + "}\n\n");
+          for (const row of rows[0].signals) {
+            lastSignalId = row.id;
+            emit("event: call\ndata: " + JSON.stringify({callId:row.call_id}) + "\n\n");
           }
-          const calls = await pool.query("SELECT id FROM calls WHERE calleeId = $1 AND id > $2 AND status = 'ringing' ORDER BY id ASC LIMIT 10", [userId,lastCallId]);
-          for (const row of calls.rows) {
-            lastCallId = Math.max(lastCallId,Number(row.id));
-            emit("event: incoming-call\ndata: {\"callId\":" + Number(row.id) + "}\n\n");
+          for (const row of rows[0].calls) {
+            lastCallId = row.id;
+            emit("event: incoming-call\ndata: " + JSON.stringify({callId:row.id}) + "\n\n");
           }
-          if (!result.rows.length && !signals.rows.length && !calls.rows.length) emit(": keep-alive\n\n");
+          if (!rows[0].messages.length && !rows[0].signals.length && !rows[0].calls.length) emit(": keep-alive\n\n");
         } catch {
           emit("event: service-error\ndata: retrying\n\n");
         } finally { checking = false; }
@@ -62,7 +80,7 @@ export async function GET(request: Request) {
   });
   return new Response(stream, { headers: {
     "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache, no-transform",
+    "Cache-Control": "private, no-store, no-transform",
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no"
   }});
