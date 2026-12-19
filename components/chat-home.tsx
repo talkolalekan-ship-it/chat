@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageCircle, CircleDot, Phone, Users, UsersRound, Plus, Search, Settings, UserRound, ShieldCheck, Video, Image as ImageIcon, X, Sun, Moon, Bell, PhoneCall, ArrowDownLeft, ArrowUpRight, PhoneMissed } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { MessageCircle, CircleDot, Phone, Users, UsersRound, Plus, Search, Settings, UserRound, Video, Image as ImageIcon, X, Sun, Moon, Bell, PhoneCall, ArrowDownLeft, ArrowUpRight, PhoneMissed, ArrowLeft, Ellipsis, Mic, Paperclip, Send, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import CallPanel from "@/components/call-panel";
+import ChatAssistant from "@/components/chat-assistant";
+import CallPanel, { type CallPanelHandle } from "@/components/call-panel";
 import { addContact,createGroup,getChats,getMessages,getGroups,getGroupMessages,sendMessage,sendGroupMessage,publishStatus,publishMediaStatus,sendAttachment,getStatuses,editMessage,deleteMessage,toggleReaction,searchUsers,blockUser,reportUser,updateProfile,updateProfilePhoto,manageGroupMember,forwardMessage,heartbeat,getUserPresence,setTypingStatus,getTypingStatus,searchMessages,getCallHistory } from "@/app/actions/chat";
 type Person={id:string;name:string;image:string|null;lastBody:string|null;lastAt:Date|null;unreadCount?:number};
 type SearchPerson={id:string;name:string;email:string;phoneNumber:string|null;image:string|null;about:string|null};
@@ -19,20 +20,171 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  const [messages,setMessages]=useState<Message[]>([]);const [groupMessages,setGroupMessages]=useState<GroupMessage[]>([]);
  const [statuses,setStatuses]=useState<Status[]>([]);
  const [draft,setDraft]=useState("");const [replyTo,setReplyTo]=useState<{id:number;body:string}|null>(null);const [phone,setPhone]=useState("");const [notice,setNotice]=useState("");const [uploading,setUploading]=useState(false);const [pushEnabled,setPushEnabled]=useState(false);const [viewingStatus,setViewingStatus]=useState<Status|null>(null);const [recording,setRecording]=useState(false);const [theme,setTheme]=useState<"light"|"dark">("light");const recorderRef=useRef<MediaRecorder|null>(null);const chunksRef=useRef<Blob[]>([]);const [searchTerm,setSearchTerm]=useState("");const [searchResults,setSearchResults]=useState<SearchPerson[]>([]);const [messageSearch,setMessageSearch]=useState("");const [messageResults,setMessageResults]=useState<MessageSearchResult[]>([]);
- const refreshChats=useCallback(async()=>{try{setChats(await getChats() as Person[]);setGroups(await getGroups() as Group[])}catch{}},[]);
- const refreshMessages=useCallback(async()=>{if(active){try{setMessages(await getMessages(active.id))}catch{}}else if(activeGroup){try{setGroupMessages(await getGroupMessages(activeGroup.id))}catch{}}},[active,activeGroup]);
+ const [callHeaderTarget,setCallHeaderTarget]=useState<HTMLDivElement|null>(null);
+ const callActions=useRef<CallPanelHandle|null>(null);
+ const [events,setEvents]=useState<EventSource|null>(null);
+ const [showMessageSearch,setShowMessageSearch]=useState(false);
+ const [showSafety,setShowSafety]=useState(false);
+ const [loadingHistory,setLoadingHistory]=useState(false);
+ const [historyComplete,setHistoryComplete]=useState(false);
+ const [loadingThread,setLoadingThread]=useState(false);
+ const [threadError,setThreadError]=useState(false);
+ const [pending,setPending]=useState<{key:string;body:string}|null>(null);
+ const sending=useRef(false);
+ const threadKey=active?"direct:"+active.id:activeGroup?"group:"+activeGroup.id:"";
+ const selectedThread=useRef("");
+ const refreshRequest=useRef(0);
+ const refreshDispatch=useRef<()=>Promise<boolean>>(async()=>false);
+ const messageViewport=useRef<HTMLDivElement|null>(null);
+ const viewportState=useRef<{mode:"bottom"|"preserve";height?:number;top?:number}|null>(null);
+ const timeFmt=useMemo(()=>new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}),[]);
+ const shortTime=(value:Date|string)=>timeFmt.format(new Date(value));
+ const activeMessages=active?messages:groupMessages;
+ const refreshChats=useCallback(async()=>{
+  const [nextChats,nextGroups]=await Promise.allSettled([getChats(),getGroups()]);
+  if(nextChats.status==="fulfilled")setChats(nextChats.value as Person[]);
+  if(nextGroups.status==="fulfilled")setGroups(nextGroups.value as Group[]);
+ },[]);
+ const partnerId=active?.id;
+ const groupId=activeGroup?.id;
+ const refreshMessages=useCallback(async()=>{
+  if(!threadKey || selectedThread.current!==threadKey)return false;
+  const version=++refreshRequest.current;
+  const isCurrent=()=>selectedThread.current===threadKey&&version===refreshRequest.current;
+  try {
+   if(partnerId){
+    const next=await getMessages(partnerId);
+    if(!isCurrent())return false;
+    setMessages(previous=>mergeRecent(previous,next));
+   }else if(groupId!==undefined){
+    const next=await getGroupMessages(groupId);
+    if(!isCurrent())return false;
+    setGroupMessages(previous=>mergeRecent(previous,next));
+   }
+   setThreadError(false);return true;
+  }catch{if(isCurrent())setThreadError(true);return false}
+  finally{if(isCurrent())setLoadingThread(false)}
+ },[threadKey,partnerId,groupId]);
+ function mergeRecent<T extends {id:number}>(previous:T[],fresh:T[]):T[]{
+  if(fresh.length===0)return previous;
+  const viewport=messageViewport.current;
+  if(viewport&&viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120&&!viewportState.current)viewportState.current={mode:"bottom"};
+  const ids=new Set(fresh.map(item=>item.id));
+  return [...previous.filter(item=>!ids.has(item.id)),...fresh].sort((a,b)=>a.id-b.id);
+ }
+ async function loadHistory(){
+  const earliest=activeMessages[0]?.id;
+  if(!earliest||loadingHistory||historyComplete)return;
+  const key=threadKey;setLoadingHistory(true);
+  try{
+   const viewport=messageViewport.current;
+   if(partnerId){
+    const earlier=await getMessages(partnerId,earliest);
+    if(selectedThread.current!==key)return;
+    if(earlier.length){
+     if(viewport)viewportState.current={mode:"preserve",height:viewport.scrollHeight,top:viewport.scrollTop};
+     setMessages(previous=>mergeRecent(previous,earlier));
+    }
+    if(earlier.length<80)setHistoryComplete(true);
+   }else if(groupId!==undefined){
+    const earlier=await getGroupMessages(groupId,earliest);
+    if(selectedThread.current!==key)return;
+    if(earlier.length){
+     if(viewport)viewportState.current={mode:"preserve",height:viewport.scrollHeight,top:viewport.scrollTop};
+     setGroupMessages(previous=>mergeRecent(previous,earlier));
+    }
+    if(earlier.length<80)setHistoryComplete(true);
+   }
+  }catch{if(selectedThread.current===key)setNotice("Couldn’t load earlier messages. Try again.")}
+  finally{if(selectedThread.current===key)setLoadingHistory(false)}
+ }
  const refreshStatuses=useCallback(async()=>{try{setStatuses(await getStatuses() as Status[])}catch{}},[]);
  const refreshCallHistory=useCallback(async()=>{try{setCallHistory(await getCallHistory() as CallHistoryItem[])}catch{}},[]);
- const visibleChats=chatFilter==="unread"?chats.filter(person=>(person.unreadCount||0)>0):chats;
- useEffect(()=>{refreshChats();refreshStatuses();const saved=localStorage.getItem("chat-theme");if(saved==="dark"||saved==="light")setTheme(saved)},[refreshChats,refreshStatuses]);
- useEffect(()=>{if(dashboard==="calls")void refreshCallHistory()},[dashboard,refreshCallHistory]);
+ const query=searchTerm.trim().toLowerCase();
+ const visibleChats=chats.filter(person=>(chatFilter!=="unread"||!!person.unreadCount)&&(!query||person.name.toLowerCase().includes(query)));
+ const visibleGroups=groups.filter(group=>!query||group.name.toLowerCase().includes(query));
+ useEffect(()=>{void refreshChats();const saved=localStorage.getItem("chat-theme");if(saved==="dark"||saved==="light")setTheme(saved)},[refreshChats]);
+ useEffect(()=>{if(dashboard==="calls")void refreshCallHistory();if(dashboard==="updates")void refreshStatuses()},[dashboard,refreshCallHistory,refreshStatuses]);
  useEffect(()=>{if(!("serviceWorker" in navigator))return; navigator.serviceWorker.getRegistration("/sw.js").then(reg=>reg?.pushManager.getSubscription()).then(sub=>setPushEnabled(!!sub)).catch(()=>{})},[]);
- useEffect(()=>{heartbeat();const timer=setInterval(()=>heartbeat(),20000);return()=>clearInterval(timer)},[]);
- useEffect(()=>{if(!active){setPresence({online:false,lastSeen:null});setTyping(false);return}const check=()=>getUserPresence(active.id).then(setPresence).catch(()=>{});check();const timer=setInterval(check,10000);return()=>clearInterval(timer)},[active]);
- useEffect(()=>{if(!active)return;const timer=setTimeout(()=>setTypingStatus(active.id,draft.trim().length>0),350);return()=>clearTimeout(timer)},[active,draft]);
- useEffect(()=>{if(!active){setTyping(false);return}const check=()=>getTypingStatus(active.id).then(setTyping).catch(()=>{});check();const timer=setInterval(check,1600);return()=>clearInterval(timer)},[active]);
- useEffect(()=>{refreshMessages();const stream=new EventSource("/api/events");const onMessage=()=>{refreshMessages();refreshChats();if(document.visibilityState==="hidden"&&"Notification" in window&&Notification.permission==="granted")new Notification("New message",{body:"You received a new message."})};stream.addEventListener("message",onMessage);const fallback=setInterval(()=>{refreshMessages();refreshChats();refreshStatuses()},20000);return()=>{stream.removeEventListener("message",onMessage);stream.close();clearInterval(fallback)}},[refreshMessages,refreshChats,refreshStatuses]);
- async function send(e:FormEvent){e.preventDefault();if((!active&&!activeGroup)||!draft.trim())return;const text=draft;setDraft("");const r=active?await sendMessage(active.id,text,replyTo?.id):await sendGroupMessage(activeGroup!.id,text,replyTo?.id);if(!r.ok){setNotice(r.error||"Message failed");setDraft(text)}else{setReplyTo(null);await refreshMessages();await refreshChats()}}
+ useEffect(()=>{
+  const update=()=>{if(document.visibilityState==="visible")void heartbeat().catch(()=>{})};
+  update();const timer=setInterval(update,25000);
+  document.addEventListener("visibilitychange",update);
+  return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",update)};
+ },[]);
+ useEffect(()=>{
+  if(!partnerId)return;
+  let cancelled=false;
+  const check=()=>{if(document.visibilityState==="visible")void getUserPresence(partnerId).then(value=>{if(!cancelled)setPresence(value)}).catch(()=>{})};
+  check();const timer=setInterval(check,12000);return()=>{cancelled=true;clearInterval(timer)};
+ },[partnerId]);
+ const isDrafting=!!draft.trim();
+ useEffect(()=>{
+  if(!partnerId||!isDrafting)return;
+  const update=()=>void setTypingStatus(partnerId,true).catch(()=>{});
+  const delay=setTimeout(update,350);
+  const timer=setInterval(update,3500);
+  return()=>{clearTimeout(delay);clearInterval(timer);void setTypingStatus(partnerId,false).catch(()=>{})};
+ },[partnerId,isDrafting]);
+ useEffect(()=>{
+  if(!partnerId)return;
+  let cancelled=false;
+  const check=()=>{if(document.visibilityState==="visible")void getTypingStatus(partnerId).then(value=>{if(!cancelled)setTyping(value)}).catch(()=>{})};
+  check();const timer=setInterval(check,2500);return()=>{cancelled=true;clearInterval(timer)};
+ },[partnerId]);
+ useEffect(()=>{refreshDispatch.current=refreshMessages;void refreshMessages()},[refreshMessages]);
+ useLayoutEffect(()=>{
+  const viewport=messageViewport.current;
+  const intent=viewportState.current;
+  if(!viewport||!intent)return;
+  if(intent.mode==="preserve")viewport.scrollTop=(intent.top??0)+viewport.scrollHeight-(intent.height??0);
+  else viewport.scrollTop=viewport.scrollHeight;
+  viewportState.current=null;
+ },[messages,groupMessages,pending,threadKey]);
+ useEffect(()=>{
+  const source=new EventSource("/api/events");
+  setEvents(source);
+  const refresh=()=>{void refreshDispatch.current();void refreshChats()};
+  let debounce:ReturnType<typeof setTimeout>|undefined;
+  let lastNotification=0;
+  const onMessage=(event:MessageEvent)=>{
+   clearTimeout(debounce);debounce=setTimeout(refresh,110);
+   let incoming=false;
+   try{incoming=JSON.parse(event.data).incoming===true}catch{}
+   if(incoming&&document.visibilityState==="hidden"&&Date.now()-lastNotification>5000&&"Notification" in window&&Notification.permission==="granted"){
+    lastNotification=Date.now();try{new Notification("New message",{body:"You received a new message."})}catch{}
+   }
+  };
+  const onVisibility=()=>{if(document.visibilityState==="visible")refresh()};
+  source.addEventListener("message",onMessage);
+  source.addEventListener("ready",refresh);
+  document.addEventListener("visibilitychange",onVisibility);
+  const fallback=setInterval(()=>{if(document.visibilityState==="visible")refresh()},15000);
+  return()=>{clearInterval(fallback);clearTimeout(debounce);source.close();document.removeEventListener("visibilitychange",onVisibility)};
+ },[refreshChats]);
+ async function send(e:FormEvent){
+  e.preventDefault();
+  const text=draft.trim();
+  if(!threadKey||!text||sending.current)return;
+  const key=threadKey;const reply=replyTo;
+  sending.current=true;setDraft("");setReplyTo(null);
+  viewportState.current={mode:"bottom"};setPending({key,body:text});
+  let saved=false;
+  try{
+   const result=partnerId?await sendMessage(partnerId,text,reply?.id):await sendGroupMessage(groupId!,text,reply?.id);
+   if(!result.ok)throw new Error(result.error||"Couldn’t send your message.");
+   saved=true;
+   void refreshChats();
+  }catch(error){
+   if(selectedThread.current===key){
+    setDraft(current=>current||text);setReplyTo(current=>current||reply);
+   }
+   setNotice(error instanceof Error?error.message:"Couldn’t send your message. Try again.");
+  }finally{
+   if(saved&&selectedThread.current===key)await refreshDispatch.current();
+   setPending(null);sending.current=false;
+  }
+ }
  async function uploadToCloud(file:File){if(file.size>25*1024*1024)throw new Error("Files must be 25 MB or smaller.");const signed=await fetch("/api/uploads/signature",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mimeType:file.type})});const config=await signed.json();if(!signed.ok)throw new Error(config.error||"Media storage is unavailable.");const data=new FormData();data.append("file",file);data.append("api_key",config.apiKey);data.append("timestamp",String(config.timestamp));data.append("folder",config.folder);data.append("signature",config.signature);const uploaded=await fetch(`https://api.cloudinary.com/v1_1/${config.cloudName}/${config.resourceType}/upload`,{method:"POST",body:data});const result=await uploaded.json();if(!uploaded.ok)throw new Error(result.error?.message||"Upload failed.");return result.secure_url as string}
  async function startVoiceNote(){if(!active&&!activeGroup){setNotice("Open a conversation first.");return}try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const recorder=new MediaRecorder(stream);recorderRef.current=recorder;chunksRef.current=[];recorder.ondataavailable=event=>{if(event.data.size)chunksRef.current.push(event.data)};recorder.onstop=async()=>{stream.getTracks().forEach(track=>track.stop());const blob=new Blob(chunksRef.current,{type:recorder.mimeType||"audio/webm"});if(blob.size){const file=new File([blob],"voice-note.webm",{type:blob.type||"audio/webm"});setUploading(true);try{const url=await uploadToCloud(file);const result=await sendAttachment({recipientId:active?.id,groupId:activeGroup?.id,url,mimeType:file.type.split(";")[0],name:file.name,size:file.size});if(!result.ok)throw new Error(result.error||"Could not send voice note.");await refreshMessages();setNotice("Voice note sent.")}catch(err){setNotice(err instanceof Error?err.message:"Voice note upload failed.")}finally{setUploading(false)}}};recorder.start();setRecording(true)}catch{setNotice("Microphone access was denied or is unavailable.")}}
  function stopVoiceNote(){recorderRef.current?.stop();setRecording(false)}
@@ -69,7 +221,7 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   }catch(error){setNotice(error instanceof Error?error.message:"Could not enable notifications.")}
  }
  async function editMyProfile(){const name=window.prompt("Your display name",me.name);if(name===null)return;const about=window.prompt("About you (up to 160 characters)","");if(about===null)return;const r=await updateProfile({name,about});setNotice(r.ok?"Profile updated.":r.error||"Could not update profile")}
- async function safetyAction(action:"block"|"report"){if(!active)return;if(action==="block"){if(!window.confirm("Block this contact? They will be removed from your contacts."))return;const r=await blockUser(active.id);if(!r.ok)setNotice(r.error||"Could not block user");else{setNotice("Contact blocked.");setActive(null);await refreshChats()}}else{const reason=window.prompt("Report reason: spam, harassment, impersonation, inappropriate content, or other");if(!reason)return;const details=window.prompt("Additional details (optional)","")||"";const r=await reportUser(active.id,reason.toLowerCase(),details);setNotice(r.ok?"Report submitted.":r.error||"Could not submit report")}}
+ async function safetyAction(action:"block"|"report"){if(!active)return;if(action==="block"){if(!window.confirm("Block this contact? They will be removed from your contacts."))return;const r=await blockUser(active.id);if(!r.ok)setNotice(r.error||"Could not block user");else{setNotice("Contact blocked.");closeConversation();await refreshChats()}}else{const reason=window.prompt("Report reason: spam, harassment, impersonation, inappropriate content, or other");if(!reason)return;const details=window.prompt("Additional details (optional)","")||"";const r=await reportUser(active.id,reason.toLowerCase(),details);setNotice(r.ok?"Report submitted.":r.error||"Could not submit report")}}
  async function add(e:FormEvent){e.preventDefault();const r=await addContact(phone);if(!r.ok)setNotice(r.error||"Could not add contact");else{setPhone("");setNotice("Contact added.");await refreshChats()}}
  async function newGroup(){const name=window.prompt("Choose a group name");if(!name)return;const members=window.prompt("Enter members' registered email addresses, separated by commas");if(!members)return;const r=await createGroup(name,members.split(","));if(!r.ok){setNotice(r.error||"Could not create group");return}await refreshChats();setNotice("Group created.")}
  async function newStatus(){const value=window.prompt("Write a status (up to 500 characters)");if(!value)return;const privacy=window.prompt("Who can see this status? Enter everyone or contacts","contacts");if(!privacy)return;if(privacy!=="everyone"&&privacy!=="contacts"){setNotice("Choose everyone or contacts.");return}const r=await publishStatus(value,privacy);if(!r.ok)setNotice(r.error||"Could not publish status");else{await refreshStatuses();setNotice("Status posted for 24 hours.")}}
@@ -77,28 +229,40 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  function startReply(m:{id:number;body:string}){setReplyTo({id:m.id,body:m.body})}
  async function forward(m:{id:number}){const email=window.prompt("Forward this message to a registered user email");if(!email)return;const r=await forwardMessage(m.id,email);setNotice(r.ok?"Message forwarded.":r.error||"Could not forward message.");await refreshChats()}
  async function messageAction(m:Message,action:"edit"|"delete"|"like"){if(action==="edit"){const next=window.prompt("Edit your message",m.body);if(next===null)return;const result=await editMessage(m.id,next);if(!result.ok)setNotice(result.error||"Could not edit message")}else if(action==="delete"){if(!window.confirm("Delete this message for everyone?"))return;const result=await deleteMessage(m.id);if(!result.ok)setNotice(result.error||"Could not delete message")}else{const result=await toggleReaction(m.id,"❤️");if(!result.ok)setNotice(result.error||"Could not react")}await refreshMessages()}
- function openPerson(p:Person){setActive(p);setActiveGroup(null);setMessages([]);setGroupMessages([])}
- function openGroup(g:Group){setActive(null);setActiveGroup(g);setMessages([]);setGroupMessages([])}
- return <main className={"shell "+(theme==="dark"?"theme-dark":"")+" dashboard-shell"}>
+ function selectThread(next:string){
+  if(selectedThread.current===next)return false;
+  selectedThread.current=next;refreshRequest.current++;
+  setMessages([]);setGroupMessages([]);setDraft("");setReplyTo(null);
+  setMessageSearch("");setMessageResults([]);setShowMessageSearch(false);setShowSafety(false);
+  setPresence({online:false,lastSeen:null});setTyping(false);
+  setHistoryComplete(false);setLoadingHistory(false);setThreadError(false);setLoadingThread(!!next);
+  viewportState.current={mode:"bottom"};return true;
+ }
+ function closeConversation(){selectThread("");setActive(null);setActiveGroup(null)}
+ function openPerson(p:Person){if(selectThread("direct:"+p.id)){setActive(p);setActiveGroup(null)}}
+ function openGroup(g:Group){if(selectThread("group:"+g.id)){setActive(null);setActiveGroup(g)}}
+ function openDashboard(view:typeof dashboard){setDashboard(view);setSearchTerm("");setShowQuickAdd(false);closeConversation()}
+ return <main className={"shell "+(theme==="dark"?"theme-dark":"")+" dashboard-shell chat-workspace"}>
  <aside className="sidebar">
   <header className="side-head dashboard-head">
-   <div><div className="brand">chat<span>.</span></div><small>Good to see you, {me.name}</small></div>
+   <div className="workspace-brand"><span className="workspace-mark" aria-hidden="true"><MessageCircle size={21}/></span><div><div className="brand">Chat<span>.</span></div><small>{me.name}</small></div></div>
    <div className="head-actions">
     <button className="icon-btn" onClick={()=>{const next=theme==="light"?"dark":"light";setTheme(next);localStorage.setItem("chat-theme",next)}} title="Toggle colour theme" aria-label="Toggle theme">{theme==="light"?<Moon size={18}/>:<Sun size={18}/>}</button>
     <button className="icon-btn" onClick={enableNotifications} title="Notifications" aria-label="Notifications"><Bell size={18}/></button>
     <button className="icon-btn" title="Settings" aria-label="Settings" onClick={()=>window.location.href="/settings"}><Settings size={18}/></button>
-    <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={()=>authClient.signOut({fetchOptions:{onSuccess:()=>{window.location.href="/sign-in"}}})}>↗</button>
+    <ChatAssistant launcherClassName="icon-btn ai-trigger"/>
+    <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={()=>authClient.signOut({fetchOptions:{onSuccess:()=>{window.location.href="/sign-in"}}})}><LogOut size={17}/></button>
    </div>
   </header>
   <div className="dashboard-nav" role="navigation" aria-label="Main dashboard">
-   <button className={dashboard==="chats"?"active nav-green":""} onClick={()=>{setDashboard("chats");setActive(null);setActiveGroup(null)}}><MessageCircle/><span>Chats</span></button>
-   <button className={dashboard==="updates"?"active nav-blue":""} onClick={()=>{setDashboard("updates");setActive(null);setActiveGroup(null)}}><CircleDot/><span>Updates</span></button>
-   <button className={dashboard==="calls"?"active nav-red":""} onClick={()=>{setDashboard("calls");setActive(null);setActiveGroup(null)}}><Phone/><span>Calls</span></button>
-   <button className={dashboard==="contacts"?"active nav-purple":""} onClick={()=>{setDashboard("contacts");setActive(null);setActiveGroup(null)}}><Users/><span>Contacts</span></button>
-   <button className={dashboard==="communities"?"active nav-orange":""} onClick={()=>{setDashboard("communities");setActive(null);setActiveGroup(null)}}><UsersRound/><span>Communities</span></button>
+   <button className={dashboard==="chats"?"active nav-green":""} aria-current={dashboard==="chats"?"page":undefined} onClick={()=>openDashboard("chats")}><MessageCircle/><span>Chats</span></button>
+   <button className={dashboard==="updates"?"active nav-blue":""} aria-current={dashboard==="updates"?"page":undefined} onClick={()=>openDashboard("updates")}><CircleDot/><span>Updates</span></button>
+   <button className={dashboard==="calls"?"active nav-red":""} aria-current={dashboard==="calls"?"page":undefined} onClick={()=>openDashboard("calls")}><Phone/><span>Calls</span></button>
+   <button className={dashboard==="contacts"?"active nav-purple":""} aria-current={dashboard==="contacts"?"page":undefined} onClick={()=>openDashboard("contacts")}><Users/><span>Contacts</span></button>
+   <button className={dashboard==="communities"?"active nav-orange":""} aria-current={dashboard==="communities"?"page":undefined} onClick={()=>openDashboard("communities")}><UsersRound/><span>Communities</span></button>
   </div>
   <div className="dashboard-content">
-   <div className="dashboard-title-row"><div><span className="eyebrow">YOUR SPACE</span><h2>{({chats:"Messages",updates:"Updates",calls:"Calls",contacts:"People",communities:"Communities"} as const)[dashboard]}</h2></div>
+   <div className="dashboard-title-row"><div><span className="eyebrow">YOUR MESSAGING SPACE</span><h2>{({chats:"Messages",updates:"Updates",calls:"Calls",contacts:"People",communities:"Communities"} as const)[dashboard]}</h2></div>
     <div className="quick-add-wrap"><button className="quick-add" onClick={()=>setShowQuickAdd(v=>!v)} aria-label="Create new" title="Create new"><Plus size={20}/></button>
      {showQuickAdd?<div className="quick-add-menu">
       <button onClick={()=>{setDashboard("contacts");setShowQuickAdd(false)}}><MessageCircle/>New chat</button>
@@ -110,10 +274,10 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
     </div>
    </div>
    {dashboard==="chats"?<>
-    <form className="dashboard-search" onSubmit={e=>{e.preventDefault();setDashboard("contacts");void runSearch(e as unknown as FormEvent)}}><Search/><input placeholder="Search chats and people" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}/></form>
+    <form className="dashboard-search" onSubmit={e=>{e.preventDefault();setDashboard("contacts");void runSearch(e as unknown as FormEvent)}}><Search/><input aria-label="Find chats or people" placeholder="Find a chat or search for someone" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}/></form>
     <div className="filter-pills"><button type="button" className={chatFilter==="all"?"selected":""} onClick={()=>setChatFilter("all")}>All chats</button><button type="button" className={chatFilter==="unread"?"selected":""} onClick={()=>setChatFilter("unread")}>Unread</button><button type="button" className={chatFilter==="groups"?"selected":""} onClick={()=>setChatFilter("groups")}>Groups</button></div>
-    <div className="section-label">RECENT CONVERSATIONS</div>
-    <div className="people dashboard-people">{chatFilter==="groups"?groups.map(g=><button key={g.id} className="person" onClick={()=>openGroup(g)}><span className="avatar group-avatar"><UsersRound/></span><span className="person-copy"><b>{g.name}</b><small>{g.description||"Group conversation"}</small></span></button>):visibleChats.map(p=><button key={p.id} className={"person "+(active?.id===p.id?"selected":"")} onClick={()=>openPerson(p)}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>{p.lastBody||"Start a conversation"}</small></span>{p.unreadCount?<i className="unread-count">{p.unreadCount}</i>:null}</button>)}{chatFilter==="groups"&&!groups.length?<p className="empty">No groups yet. Use + to create one.</p>:chatFilter!=="groups"&&!visibleChats.length?<p className="empty">{chatFilter==="unread"?"No unread chats. You are all caught up.":"No conversations yet. Use + to start a chat."}</p>:null}</div>
+    <div className="section-label">{chatFilter==="groups"?"GROUPS":chatFilter==="unread"?"UNREAD CONVERSATIONS":"CONVERSATIONS"}</div>
+    <div className="people dashboard-people">{chatFilter==="groups"?visibleGroups.map(g=><button key={g.id} className="person" onClick={()=>openGroup(g)}><span className="avatar group-avatar"><UsersRound/></span><span className="person-copy"><b>{g.name}</b><small>{g.description||"Group conversation"}</small></span></button>):visibleChats.map(p=><button key={p.id} className={"person "+(active?.id===p.id?"selected":"")} onClick={()=>openPerson(p)}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>{p.lastBody||"Start a conversation"}</small></span><span className="person-meta">{p.lastAt?<time dateTime={new Date(p.lastAt).toISOString()}>{new Date(p.lastAt).toDateString()===new Date().toDateString()?shortTime(p.lastAt):new Date(p.lastAt).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</time>:null}{p.unreadCount?<i className="unread-count" aria-label={p.unreadCount+" unread messages"}>{p.unreadCount}</i>:null}</span></button>)}{chatFilter==="groups"&&!visibleGroups.length?<p className="empty">No groups yet. Use + to create one.</p>:chatFilter!=="groups"&&!visibleChats.length?<p className="empty">{chatFilter==="unread"?"No unread chats. You are all caught up.":"No conversations yet. Use + to start a chat."}</p>:null}</div>
    </>:null}
    {dashboard==="updates"?<>
     <div className="feature-card update-card"><div className="feature-icon blue"><CircleDot/></div><div><b>Share a moment</b><small>Post a text, photo or video that lasts 24 hours.</small></div><button onClick={newStatus}>Text</button><label title="Add photo or video"><ImageIcon/><input type="file" accept="image/*,video/*" onChange={handleStatusMedia} hidden/></label></div>
@@ -123,9 +287,9 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
    {dashboard==="calls"?<>
     <div className="feature-card call-card-intro"><div className="feature-icon red"><PhoneCall/></div><div><b>Stay connected</b><small>Voice and video calls with your contacts.</small></div></div>
     <div className="section-label">RECENT CALLS</div>
-    <div className="call-history-list">{callHistory.map(item=><div className="call-history-item" key={item.id}><span className={"call-direction "+(item.status==="missed"||item.status==="rejected"?"missed":"")}>{item.status==="missed"||item.status==="rejected"?<PhoneMissed size={18}/>:item.direction==="outgoing"?<ArrowUpRight size={18}/>:<ArrowDownLeft size={18}/>}</span><div className="call-history-copy"><b>{item.partnerName}</b><small>{item.kind==="video"?"Video call":"Voice call"} · {item.status} · {new Date(item.createdAt).toLocaleDateString()}</small></div><button title={"Call "+item.partnerName} aria-label={"Call "+item.partnerName} onClick={()=>{openPerson(chats.find(person=>person.id===item.partnerId)||{id:item.partnerId,name:item.partnerName,image:null,lastBody:null,lastAt:null});setDashboard("chats");setNotice("Choose the phone or video icon at the top of the conversation to start your call.")}}><Phone size={17}/></button></div>)}{!callHistory.length?<p className="empty">Your recent calls will appear here.</p>:null}</div>
+    <div className="call-history-list">{callHistory.map(item=><div className="call-history-item" key={item.id}><span className={"call-direction "+(item.status==="missed"||item.status==="rejected"?"missed":"")}>{item.status==="missed"||item.status==="rejected"?<PhoneMissed size={18}/>:item.direction==="outgoing"?<ArrowUpRight size={18}/>:<ArrowDownLeft size={18}/>}</span><div className="call-history-copy"><b>{item.partnerName}</b><small>{item.kind==="video"?"Video call":"Voice call"} · {item.status} · {new Date(item.createdAt).toLocaleDateString()}</small></div><button title={"Call "+item.partnerName} aria-label={"Call "+item.partnerName} onClick={()=>callActions.current?.start({id:item.partnerId,name:item.partnerName},item.kind==="video"?"video":"audio")}><Phone size={17}/></button></div>)}{!callHistory.length?<p className="empty">Your recent calls will appear here.</p>:null}</div>
     <div className="section-label">START A CALL</div>
-    {chats.map(p=><div className="person call-person" key={p.id}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>Choose a call type</small></span><button title={"Voice call "+p.name} aria-label={"Voice call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the phone action at the top of this conversation to start your call.")}}><Phone size={17}/></button><button title={"Video call "+p.name} aria-label={"Video call "+p.name} onClick={()=>{openPerson(p);setDashboard("chats");setNotice("Use the video action at the top of this conversation to start your video call.")}}><Video size={17}/></button></div>)}
+    {chats.map(p=><div className="person call-person" key={p.id}>{p.image?<img className="avatar avatar-image" src={p.image} alt=""/>:<span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>}<span className="person-copy"><b>{p.name}</b><small>Choose a call type</small></span><button title={"Voice call "+p.name} aria-label={"Voice call "+p.name} onClick={()=>callActions.current?.start(p,"audio")}><Phone size={17}/></button><button title={"Video call "+p.name} aria-label={"Video call "+p.name} onClick={()=>callActions.current?.start(p,"video")}><Video size={17}/></button></div>)}
    </>:null}
    {dashboard==="contacts"?<>
     <form className="dashboard-search" onSubmit={runSearch}><Search/><input placeholder="Find people by name or phone" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}/><button aria-label="Search people"><Search size={17}/></button></form>
@@ -139,9 +303,11 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
     <div className="people dashboard-people">{groups.map(g=><button key={g.id} className="person" onClick={()=>{openGroup(g);setDashboard("chats")}}><span className="avatar group-avatar"><UsersRound/></span><span className="person-copy"><b>{g.name}</b><small>{g.description||"Group conversation"}</small></span></button>)}{!groups.length&&<p className="empty">Your communities and groups will appear here.</p>}</div>
    </>:null}
   </div>
-  <footer className="dashboard-footer"><ShieldCheck size={14}/> Private conversations · Chat</footer>
+  <footer className="dashboard-footer"><MessageCircle size={14}/> Chat for web</footer>
  </aside>
- <section className="conversation">{active||activeGroup?<><header className="chat-head"><button className="mobile-back" type="button" onClick={()=>{setActive(null);setActiveGroup(null);setMessages([]);setGroupMessages([])}} aria-label="Back to conversations">‹</button>{active?.image?<img className="avatar avatar-image" src={active.image} alt=""/>:<span className="avatar">{(active?.name||activeGroup?.name||"#").slice(0,1).toUpperCase()}</span>}<div className="chat-title"><b>{active?.name||activeGroup?.name}</b><small>{active?(typing?"Typing…":presence.online?"Online":presence.lastSeen?"Last seen "+new Date(presence.lastSeen).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"Offline"):"Group conversation"}</small></div>{activeGroup?<button className="group-manage" onClick={manageActiveGroup}>Manage members</button>:null}{active?<div className="chat-safety"><button onClick={()=>safetyAction("report")}>Report</button><button onClick={()=>safetyAction("block")}>Block</button></div>:null}</header>
- <form className="message-search" onSubmit={runMessageSearch}><input placeholder="Search messages in this conversation" value={messageSearch} onChange={e=>setMessageSearch(e.target.value)} minLength={2}/><button>Search</button><button type="button" onClick={()=>{setMessageSearch("");setMessageResults([])}}>Clear</button></form>{messageResults.length?<div className="message-search-results">{messageResults.map(result=><button key={result.id} onClick={()=>setNotice("Message from "+new Date(result.createdAt).toLocaleString()+": "+result.body)}><b>{result.body}</b><small>{new Date(result.createdAt).toLocaleString()}</small></button>)}</div>:null}<div className="messages">{active?messages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.replyToId?<small className="reply-reference">Reply to #{m.replyToId}</small>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{new Date(m.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}{m.fromMe?<span className={"message-ticks "+(m.read?"seen":"")}>{m.read?"✓✓":"✓"}</span>:null}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button><button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>messageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>messageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>messageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>):groupMessages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}><small className="sender-label">{m.fromMe?"You":m.senderName}</small>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{new Date(m.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button><button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>groupMessageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>groupMessageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>groupMessageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>)}{(active?messages.length:groupMessages.length)===0&&<div className="empty-center">Start the conversation.</div>}</div>
- <form className="composer" onSubmit={send}>{replyTo?<div className="reply-preview"><span>Replying to message #{replyTo.id}: {replyTo.body.slice(0,70)}</span><button type="button" onClick={()=>setReplyTo(null)}>×</button></div>:null}<label className="attach-button" title="Attach photo, video, audio or document">＋<input type="file" accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={handleAttachment} hidden/></label><button type="button" className={"voice-button "+(recording?"recording":"")} onClick={recording?stopVoiceNote:startVoiceNote} disabled={uploading}>{recording?"Stop":"Voice"}</button><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message…" maxLength={4000}/><button disabled={!draft.trim()||uploading}>{uploading?"Uploading…":"Send"}</button></form></>:<div className="welcome"><div className="welcome-icon">✳</div><h1>Your conversations, together.</h1><p>Choose a contact, open a group or add someone by phone number to start chatting.</p></div>}{notice&&<button className="notice" onClick={()=>setNotice("")}>{notice} ×</button>}</section><CallPanel partnerId={active?.id} partnerName={active?.name} partnerOnline={presence.online}/>{viewingStatus?<div className="status-viewer" role="dialog" aria-modal="true" aria-label="Status update"><button className="status-close" onClick={()=>setViewingStatus(null)} aria-label="Close status">×</button><div className="status-viewer-head">{viewingStatus.name} · {new Date(viewingStatus.createdAt).toLocaleString()}</div>{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="image"||viewingStatus.mediaType?.startsWith("image/"))?<img src={viewingStatus.mediaUrl} alt="Status update"/>:null}{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="video"||viewingStatus.mediaType?.startsWith("video/"))?<video src={viewingStatus.mediaUrl} controls autoPlay/>:null}{viewingStatus.text&&!viewingStatus.mediaUrl?<p>{viewingStatus.text}</p>:null}</div>:null}</main>
+ <section className="conversation">{active||activeGroup?<><header className="chat-head"><button className="mobile-back" type="button" onClick={closeConversation} aria-label="Back to conversations"><ArrowLeft size={21}/></button>{active?.image?<img className="avatar avatar-image" src={active.image} alt=""/>:<span className="avatar">{(active?.name||activeGroup?.name||"#").slice(0,1).toUpperCase()}</span>}<div className="chat-title"><b>{active?.name||activeGroup?.name}</b><small>{active?(typing?"Typing…":presence.online?"Online":presence.lastSeen?"Last seen "+new Date(presence.lastSeen).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"Offline"):"Group conversation"}</small></div>{active?<div ref={setCallHeaderTarget} className="conversation-call-slot"/>:null}
+ <button type="button" className="thread-action" aria-label="Search messages" aria-expanded={showMessageSearch} onClick={()=>{setShowMessageSearch(!showMessageSearch);if(showMessageSearch){setMessageSearch("");setMessageResults([])}}}><Search size={19}/></button>
+ <div className="thread-menu-wrap"><button type="button" className="thread-action" aria-label="Conversation options" aria-expanded={showSafety} onClick={()=>setShowSafety(!showSafety)}><Ellipsis size={22}/></button>{showSafety?<div className="thread-menu" onKeyDown={e=>{if(e.key==="Escape")setShowSafety(false)}}>{activeGroup?<button onClick={()=>{setShowSafety(false);void manageActiveGroup()}}>Manage members</button>:<><button onClick={()=>{setShowSafety(false);void safetyAction("report")}}>Report contact</button><button onClick={()=>{setShowSafety(false);void safetyAction("block")}}>Block contact</button></>}</div>:null}</div></header>
+ {showMessageSearch?<form className="message-search" onSubmit={runMessageSearch}><input autoFocus aria-label="Search this conversation" placeholder="Search this conversation" value={messageSearch} onChange={e=>setMessageSearch(e.target.value)} minLength={2}/><button>Search</button><button type="button" onClick={()=>{setMessageSearch("");setMessageResults([])}}>Clear</button></form>:null}{messageResults.length?<div className="message-search-results">{messageResults.map(result=><button key={result.id} onClick={()=>setNotice("Message from "+new Date(result.createdAt).toLocaleString()+": "+result.body)}><b>{result.body}</b><small>{new Date(result.createdAt).toLocaleString()}</small></button>)}</div>:null}<div className="messages" ref={messageViewport} role="region" aria-label="Conversation messages">{activeMessages.length>=80&&!historyComplete?<button type="button" className="history-more" onClick={loadHistory} disabled={loadingHistory}>{loadingHistory?"Loading…":"Load earlier messages"}</button>:null}{active?messages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="metadata" controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="metadata" controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.replyToId?<small className="reply-reference">Reply to #{m.replyToId}</small>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}{m.fromMe?<span className={"message-ticks "+(m.read?"seen":"")}>{m.read?"✓✓":"✓"}</span>:null}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button><button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>messageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>messageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>messageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>):groupMessages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}><small className="sender-label">{m.fromMe?"You":m.senderName}</small>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="metadata" controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="metadata" controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button><button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>groupMessageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>groupMessageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>groupMessageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>)}{!activeMessages.length?<div className="empty-center">{loadingThread?"Opening conversation…":threadError?<button className="history-more" type="button" onClick={()=>void refreshMessages()}>Couldn’t load messages. Try again.</button>:"Say hello to start the conversation."}</div>:null}{pending?.key===threadKey?<div className="bubble mine pending">{pending.body}<small>Sending…</small></div>:null}</div>
+ <form className="composer" onSubmit={send}>{replyTo?<div className="reply-preview"><span>Replying to message #{replyTo.id}: {replyTo.body.slice(0,70)}</span><button type="button" onClick={()=>setReplyTo(null)}>×</button></div>:null}<label className="attach-button" title="Attach photo, video, audio or document"><Paperclip size={20}/><input aria-label="Attach a file" type="file" accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={handleAttachment} hidden/></label><button type="button" className={"voice-button "+(recording?"recording":"")} onClick={recording?stopVoiceNote:startVoiceNote} disabled={uploading} aria-label={recording?"Stop recording":"Record voice message"} title={recording?"Stop recording":"Record voice message"}>{recording?<span className="stop-recording"/>:<Mic size={20}/>}</button><input value={draft} onChange={e=>setDraft(e.target.value)} aria-label="Message" placeholder="Message" maxLength={4000}/><button disabled={!draft.trim()||uploading||!!pending} aria-label="Send message" title="Send message">{uploading?<span className="upload-pulse">…</span>:<Send size={19}/>}</button></form></>:<div className="welcome"><div className="welcome-icon" aria-hidden="true"><MessageCircle size={35}/><span><Phone size={16}/></span></div><p className="welcome-kicker">CHAT FOR WEB</p><h1>Good conversations<br/>start here.</h1><p>Pick a chat to keep talking, or start something new.</p><button className="welcome-cta" type="button" onClick={()=>openDashboard("contacts")}><Plus size={18}/> New chat</button></div>}{notice&&<button className="notice" onClick={()=>setNotice("")}>{notice} ×</button>}</section><CallPanel partnerId={active?.id} partnerName={active?.name} partnerOnline={presence.online} headerTarget={callHeaderTarget} actionsRef={callActions} events={events}/>{viewingStatus?<div className="status-viewer" role="dialog" aria-modal="true" aria-label="Status update"><button className="status-close" onClick={()=>setViewingStatus(null)} aria-label="Close status">×</button><div className="status-viewer-head">{viewingStatus.name} · {new Date(viewingStatus.createdAt).toLocaleString()}</div>{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="image"||viewingStatus.mediaType?.startsWith("image/"))?<img src={viewingStatus.mediaUrl} alt="Status update"/>:null}{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="video"||viewingStatus.mediaType?.startsWith("video/"))?<video src={viewingStatus.mediaUrl} controls autoPlay/>:null}{viewingStatus.text&&!viewingStatus.mediaUrl?<p>{viewingStatus.text}</p>:null}</div>:null}</main>
 }

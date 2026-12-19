@@ -1,0 +1,48 @@
+.controls {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+}
+.controls button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--call-border, #c4e6d5);
+  border-radius: 14px;
+  background: var(--call-surface, #e6f7ee);
+  color: var(--call-text, #076547);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.controls button:hover:not(:disabled) {
+  background: var(--call-hover, #d3f1e1);
+  border-color: var(--call-text, #076547);
+}
+.controls button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.controls button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+:global(.theme-dark) .controls {
+  --call-border: #3b6554;
+  --call-surface: #214538;
+  --call-text: #a0f3cf;
+  --call-hover: #2d5b48;
+}
+.timer {
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+@media (max-width: 340px) {
+  .controls { gap: 3px; }
+  .controls button { width: 39px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls button { transition: none; }
+}

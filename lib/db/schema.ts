@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgTable, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, pgTable, primaryKey, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(), name: text("name").notNull(),
@@ -135,3 +135,10 @@ export const passkey = pgTable("passkey", {
   createdAt: timestamp("createdAt").defaultNow(),
   aaguid: text("aaguid")
 }, (t) => [index("passkey_user_idx").on(t.userId)]);
+
+// Optional assistant usage quotas; no prompts or replies are stored.
+export const chatAssistantQuota = pgTable("chat_assistant_quota", {
+  scopeKey: text("scope_key").notNull(),
+  dayUtc: date("day_utc").notNull(),
+  used: integer("used").notNull(),
+}, (table) => [primaryKey({ columns: [table.scopeKey, table.dayUtc] })]);
