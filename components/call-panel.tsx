@@ -404,8 +404,8 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
   return <>
     {partnerId && headerTarget ? createPortal(
       <div className={styles.controls} role="group" aria-label="Conversation calling">
-        <button type="button" onClick={() => void callPerson({ id: partnerId, name: partnerName || "Contact" }, "audio")} disabled={Boolean(view || incoming)} aria-label="Start voice call" title="Voice call"><Phone size={19} aria-hidden /></button>
-        <button type="button" onClick={() => void callPerson({ id: partnerId, name: partnerName || "Contact" }, "video")} disabled={Boolean(view || incoming)} aria-label="Start video call" title="Video call"><Video size={21} aria-hidden /></button>
+        <button type="button" onClick={() => void callPerson({ id: partnerId, name: partnerName || "Contact" }, "audio")} disabled={Boolean(view || incoming)} data-action-icon="voice" aria-label="Start voice call" title="Voice call"><Phone size={19} aria-hidden /></button>
+        <button type="button" onClick={() => void callPerson({ id: partnerId, name: partnerName || "Contact" }, "video")} disabled={Boolean(view || incoming)} data-action-icon="video" aria-label="Start video call" title="Video call"><Video size={21} aria-hidden /></button>
       </div>,
       headerTarget
     ) : null}

@@ -317,3 +317,27 @@
 @media(max-width:350px) {.workspace-brand .brand {font-size:16px}.chat-workspace .head-actions .icon-btn {width:29px}.chat-workspace .dashboard-head {padding-inline:9px}}
 
 @media(min-width:721px) and (max-width:1000px){.chat-workspace .head-actions{gap:0}.chat-workspace .head-actions .icon-btn{width:27px}.workspace-brand small{max-width:72px}}
+
+
+/* Keep each tab distinct even when it’s not selected. */
+.chat-workspace [data-tab-icon="chat"] {--tab-icon:#96f5bb;--tab-icon-bg:#2a684d}
+.chat-workspace [data-tab-icon="status"] {--tab-icon:#bbdfff;--tab-icon-bg:#275270}
+.chat-workspace [data-tab-icon="voice"] {--tab-icon:#ffc5d0;--tab-icon-bg:#6a364b}
+.chat-workspace [data-tab-icon="contacts"] {--tab-icon:#e1caff;--tab-icon-bg:#503d73}
+.chat-workspace [data-tab-icon="groups"] {--tab-icon:#ffdb9b;--tab-icon-bg:#654828}
+.chat-workspace .dashboard-nav button[data-tab-icon] {gap:4px}
+.chat-workspace .dashboard-nav button[data-tab-icon] > svg {
+ box-sizing:content-box;width:17px;height:17px;padding:5px;border-radius:9px;
+ color:var(--tab-icon);background:var(--tab-icon-bg);flex:none;
+}
+.chat-workspace .dashboard-nav button[data-tab-icon].active > svg {outline:1px solid var(--tab-icon);outline-offset:1px}
+.chat-workspace button[data-action-icon="voice"] {--action-ink:#a12046;--action-bg:#ffeaf0;--action-edge:#f6c2d0;--action-hover:#ffdae5}
+.chat-workspace button[data-action-icon="video"] {--action-ink:#6333a3;--action-bg:#f2eaff;--action-edge:#dcc8f5;--action-hover:#e9d9ff}
+.chat-workspace button[data-action-icon="status"] {--action-ink:#18588d;--action-bg:#e5f3ff;--action-edge:#c2ddf4;--action-hover:#d6eaff}
+.chat-workspace.theme-dark button[data-action-icon="voice"] {--action-ink:#ffc7d5;--action-bg:#4a2732;--action-edge:#744054;--action-hover:#613446}
+.chat-workspace.theme-dark button[data-action-icon="video"] {--action-ink:#dfcbff;--action-bg:#3c2c51;--action-edge:#634e7e;--action-hover:#4b3866}
+.chat-workspace.theme-dark button[data-action-icon="status"] {--action-ink:#bfdefe;--action-bg:#203c51;--action-edge:#3c5f81;--action-hover:#2b4d68}
+.chat-workspace button[data-action-icon] {color:var(--action-ink);background:var(--action-bg);border-color:var(--action-edge)}
+.chat-workspace button[data-action-icon]:hover:not(:disabled) {color:var(--action-ink);background:var(--action-hover);border-color:var(--action-ink)}
+.chat-workspace button[data-action-icon]:focus-visible {outline-color:var(--action-ink)}
+.chat-workspace .update-card button[data-action-icon] {display:inline-flex;align-items:center;justify-content:center;gap:4px}
