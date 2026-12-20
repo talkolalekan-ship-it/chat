@@ -54,3 +54,16 @@
 .error { color: #9b2141; font-size: .84rem; margin: 0 0 10px; }
 :global(.theme-dark) .error { color: #ffb7cc; }
 .dialog button:focus-visible, .dialog textarea:focus-visible { outline: 2px solid var(--ai-indigo); outline-offset: 2px; }
+.modes { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 10px; }
+.modes button { display: inline-flex; align-items: center; gap: 6px; min-height: 35px; padding: 5px 11px; color: var(--ai-muted); background: var(--ai-surface); border: 1px solid var(--ai-border); border-radius: 999px; font: inherit; font-size: .82rem; cursor: pointer; }
+.modes button[aria-pressed="true"] { background: var(--ai-soft); color: var(--ai-indigo); border-color: var(--ai-indigo); }
+.modes button:disabled { opacity: .6; cursor: default; }
+.picture { margin: 0; max-width: min(100%, 370px); background: var(--ai-soft); border: 1px solid var(--ai-border); border-radius: 14px; overflow: hidden; }
+.picture img { width: 100%; height: auto; max-height: 330px; object-fit: contain; display: block; }
+.picture figcaption { padding: 8px 12px; }
+.picture a { display: inline-flex; align-items: center; gap: 6px; padding: 3px; color: var(--ai-indigo); font-size: .85rem; }
+@media (max-width: 480px) {
+  .dialog { width: calc(100vw - 12px); }
+  .header, .body { padding: 12px; }
+  .form { padding: 10px 12px 12px; }
+}
