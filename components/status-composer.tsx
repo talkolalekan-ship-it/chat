@@ -66,14 +66,15 @@ export default function StatusComposer({initialMode,onClose,onPosted,upload}:Pro
 
   return <dialog ref={dialog} className={styles.dialog} onCancel={e=>{e.preventDefault();if(!inFlight.current)onClose()}} aria-labelledby="status-compose-title">
     <form onSubmit={post} className={styles.panel}>
-      <header><h2 id="status-compose-title">New status</h2><p>Share an update that disappears after 24 hours.</p></header>
+      <header><h2 id="status-compose-title">New status</h2><p>Your post leaves the Updates feed after 24 hours.</p></header>
       <div className={styles.modes} role="group" aria-label="Status type">
         <button type="button" disabled={!!progress} aria-pressed={mode==="text"} onClick={()=>{setMode("text");setError("")}}>Text</button>
         <button type="button" disabled={!!progress} aria-pressed={mode==="media"} onClick={()=>{setMode("media");setError("")}}>Photo or video</button>
       </div>
       {mode==="text"?<label>Status text<textarea required maxLength={500} value={text} onChange={e=>setText(e.target.value)} placeholder="What’s new?" rows={4} disabled={!!progress}/><small>{text.length}/500</small></label>:
       <label>Photo or video<input type="file" accept="image/*,video/*,.heic,.heif,.mov,.m4v,.3gp" onChange={e=>{setFile(e.target.files?.[0]??null);setUploaded(null);setError("")}} disabled={!!progress}/><small>{file?file.name:"Up to 25 MB"}</small></label>}
-      <label>Who can see it?<select disabled={!!progress} value={audience} onChange={e=>setAudience(e.target.value==="everyone"?"everyone":"contacts")}><option value="contacts">My contacts</option><option value="everyone">Everyone on Chat</option></select></label>
+      <label>Who can see this in Updates?<select disabled={!!progress} value={audience} onChange={e=>setAudience(e.target.value==="everyone"?"everyone":"contacts")}><option value="contacts">My contacts</option><option value="everyone">Everyone on Chat</option></select></label>
+      {mode==="media"?<p>Anyone with the file link may still be able to open it after the post leaves Updates. Only share media you’re comfortable with others seeing.</p>:null}
       {error?<p role="alert" className={styles.error}>{error}</p>:null}
       {progress?<p role="status">{progress}</p>:null}
       <div className={styles.actions}>
