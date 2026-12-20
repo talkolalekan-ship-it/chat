@@ -10,6 +10,8 @@ import { blockedUsers, callSignals, calls, chatGroups, contacts, groupMembers, m
 import { sendPushToUser } from "@/lib/push";
 import { CALL_RING_TIMEOUT_MS } from "@/lib/call-settings";
 
+import { STATUS_LIFETIME_MS, STATUS_MAX_BYTES, statusMediaMime } from "@/lib/status-media";
+
 async function currentUser() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) throw new Error("Please sign in to continue.");
@@ -172,18 +174,42 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
   });
   return {ok:true};
 }
+async function statusUser() {
+  const session=await auth.api.getSession({headers:await headers()});
+  return session?.user;
+}
+function serializeStatus<T extends {createdAt:Date;expiresAt:Date}>(row:T) {
+  return {...row,createdAt:row.createdAt.toISOString(),expiresAt:row.expiresAt.toISOString()};
+}
 export async function publishStatus(textInput:string,privacyInput:"everyone"|"contacts"="contacts") {
-  const me=await currentUser(); const body=textInput.trim();
-  if(!body || body.length>500) return {ok:false,error:"Status must be 1–500 characters."};
-  await db.insert(statuses).values({userId:me,text:body,privacy:privacyInput==="everyone"?"everyone":"contacts",mediaType:"text",expiresAt:new Date(Date.now()+24*60*60*1000)});
-  return {ok:true};
+  const author=await statusUser();
+  if(!author)return {ok:false,error:"Sign in again to post a status."} as const;
+  const body=typeof textInput==="string"?textInput.trim():"";
+  if(!body||body.length>500)return {ok:false,error:"Status must be 1–500 characters."} as const;
+  try{
+    const [row]=await db.insert(statuses).values({userId:author.id,text:body,privacy:privacyInput==="everyone"?"everyone":"contacts",mediaType:"text",expiresAt:new Date(Date.now()+STATUS_LIFETIME_MS)}).returning();
+    return {ok:true,status:serializeStatus({...row,own:true,name:author.name})} as const;
+  }catch{
+    return {ok:false,error:"Couldn’t save your status. Try posting again."} as const;
+  }
 }
 export async function getStatuses() {
   const me=await currentUser();
+  const blocked=exists(db.select({id:blockedUsers.id}).from(blockedUsers).where(or(
+    and(eq(blockedUsers.blockerId,statuses.userId),eq(blockedUsers.blockedId,me)),
+    and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,statuses.userId)),
+  )));
+  const isContact=exists(db.select({id:contacts.id}).from(contacts).where(and(
+    eq(contacts.userId,statuses.userId),eq(contacts.contactUserId,me),
+  )));
   const rows=await db.select({id:statuses.id,userId:statuses.userId,name:user.name,text:statuses.text,mediaUrl:statuses.mediaUrl,mediaType:statuses.mediaType,createdAt:statuses.createdAt,expiresAt:statuses.expiresAt})
     .from(statuses).innerJoin(user,eq(user.id,statuses.userId))
-    .where(and(gt(statuses.expiresAt,new Date()),or(eq(statuses.userId,me),eq(statuses.privacy,"everyone"),exists(db.select({id:contacts.id}).from(contacts).where(or(and(eq(contacts.userId,statuses.userId),eq(contacts.contactUserId,me)),and(eq(contacts.userId,me),eq(contacts.contactUserId,statuses.userId)))))))).orderBy(desc(statuses.createdAt)).limit(200);
-  return rows.map(s=>({...s,own:s.userId===me,createdAt:s.createdAt.toISOString(),expiresAt:s.expiresAt.toISOString()}));
+    .where(and(gt(statuses.expiresAt,new Date()),or(
+      eq(statuses.userId,me),
+      and(sql`not ${blocked}`,or(eq(statuses.privacy,"everyone"),isContact)),
+    )))
+    .orderBy(desc(statuses.createdAt),desc(statuses.id)).limit(200);
+  return rows.map(row=>serializeStatus({...row,own:row.userId===me}));
 }
 
 export async function editMessage(messageId:number, bodyInput:string) {
@@ -244,15 +270,24 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
   return {ok:true};
 }
 export async function publishMediaStatus(input:{url:string;mimeType:string;name:string;size:number;privacy?:"everyone"|"contacts"}) {
-  const me=await currentUser();
+  const author=await statusUser();
+  if(!author)return {ok:false,error:"Sign in again to post a status."} as const;
+  if(!input||typeof input.url!=="string"||typeof input.name!=="string")return {ok:false,error:"Choose a supported photo or video file."} as const;
+  const mimeType=statusMediaMime(input.mimeType,input.name);
+  if(!mimeType)return {ok:false,error:"Choose a supported photo or video file."} as const;
+  if(!Number.isInteger(input.size)||input.size<1||input.size>STATUS_MAX_BYTES)return {ok:false,error:"Files must be 25 MB or smaller."} as const;
   const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
+  if(!cloudName)return {ok:false,error:"Status media storage is unavailable."} as const;
+  const mediaType=mimeType.startsWith("video/")?"video":"image";
   let parsed:URL;
-  try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
-  if(!cloudName||parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com"||!parsed.pathname.startsWith(`/${cloudName}/`))return {ok:false,error:"Media URL is not trusted."};
-  if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
-  if(!(input.mimeType.startsWith("image/")||input.mimeType.startsWith("video/")))return {ok:false,error:"Statuses support images and videos only."};
-  await db.insert(statuses).values({userId:me,mediaUrl:input.url,mediaType:input.mimeType.startsWith("video/")?"video":"image",privacy:input.privacy==="everyone"?"everyone":"contacts",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+24*60*60*1000)});
-  return {ok:true};
+  try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid status media URL."} as const}
+  if(parsed.origin!=="https://res.cloudinary.com"||parsed.username||parsed.password||!parsed.pathname.startsWith(`/${cloudName}/${mediaType}/upload/`))return {ok:false,error:"The photo or video could not be verified."} as const;
+  try{
+    const [row]=await db.insert(statuses).values({userId:author.id,mediaUrl:parsed.href,mediaType,privacy:input.privacy==="everyone"?"everyone":"contacts",text:input.name.slice(0,180),expiresAt:new Date(Date.now()+STATUS_LIFETIME_MS)}).returning();
+    return {ok:true,status:serializeStatus({...row,own:true,name:author.name})} as const;
+  }catch{
+    return {ok:false,error:"The upload finished, but the status couldn’t be saved. Try posting again."} as const;
+  }
 }
 
 export async function searchUsers(queryInput:string) {

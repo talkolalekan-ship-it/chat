@@ -1,0 +1,23 @@
+.dialog {
+  width:min(calc(100vw - 2rem), 460px);
+  max-height:calc(100dvh - 2rem);
+  padding:0;
+  border:1px solid #b9dace;
+  border-radius:20px;
+  background:#fff;
+  color:#14372c;
+  box-shadow:0 24px 70px #092b2755;
+}
+.dialog::backdrop {background:#0b2523a8}
+.panel {padding:clamp(16px, 5vw, 26px);display:grid;gap:16px;overflow-wrap:anywhere}
+.panel h2,.panel p {margin:0}
+.panel header p {margin-top:5px;color:#516b61}
+.panel label {display:grid;gap:6px;font-weight:600}
+.panel label small {font-weight:400;color:#516b61}
+.panel input,.panel textarea,.panel select {min-width:0;width:100%;font:inherit;border:1px solid #b9dace;border-radius:9px;padding:9px;color:#14372c;background:#f7fbf8}
+.panel button {font:inherit;font-weight:700;border:1px solid #b9dace;border-radius:9px;padding:8px 12px;min-height:42px;background:#f7fbf8;color:#164b3d}
+.panel button[aria-pressed=true],.actions button[type=submit] {color:#fff;background:#14634e;border-color:#14634e}
+.panel button:disabled {opacity:.55;cursor:not-allowed}
+.modes,.actions {display:flex;gap:8px;flex-wrap:wrap}
+.actions {justify-content:flex-end}
+.error {color:#9c2424}
