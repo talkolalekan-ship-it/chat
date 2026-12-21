@@ -290,17 +290,31 @@ export async function publishMediaStatus(input:{url:string;mimeType:string;name:
   }
 }
 
+function discoverableProfile(me:string) {
+  const blocked=db.select({id:blockedUsers.id}).from(blockedUsers).where(or(
+    and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,user.id)),
+    and(eq(blockedUsers.blockerId,user.id),eq(blockedUsers.blockedId,me)),
+  ));
+  return and(sql`${user.id} <> ${me}`,sql`not exists (${blocked})`);
+}
 export async function searchUsers(queryInput:string) {
-  const me=await currentUser();const query=queryInput.trim().slice(0,80);
+  const me=await currentUser();
+  const query=typeof queryInput==="string"?queryInput.trim().slice(0,80):"";
   if(query.length<2)return [];
   const digits=query.replace(/\D/g,"");
-  const blocked=await db.select({id:blockedUsers.blockedId}).from(blockedUsers).where(eq(blockedUsers.blockerId,me));
-  const blockedIds=blocked.map(x=>x.id);
-  const conditions=[ilike(user.name,`%${query}%`)];
-  if(digits.length>=4)conditions.push(eq(user.phoneNumber,"+"+digits));
-  const rows=await db.select({id:user.id,name:user.name,email:user.email,phoneNumber:user.phoneNumber,image:user.image,about:user.about})
-    .from(user).where(or(...conditions)).limit(30);
-  return rows.filter(person=>person.id!==me&&!blockedIds.includes(person.id));
+  const exactPhone=/^\+?[\d\s().-]+$/.test(query)&&digits.length>=10&&digits.length<=15;
+  const literalName=query.replace(/[\\%_]/g,"\\$&");
+  const match=exactPhone?eq(user.phoneNumber,"+"+digits):ilike(user.name,`%${literalName}%`);
+  return db.select({id:user.id,name:user.name,image:user.image})
+    .from(user).where(and(discoverableProfile(me),match)).orderBy(asc(user.name),asc(user.id)).limit(30);
+}
+export async function addContactById(targetId:string) {
+  const me=await currentUser();
+  if(typeof targetId!=="string"||!targetId||targetId.length>200)return {ok:false,error:"No matching Chat account found."};
+  const [target]=await db.select({id:user.id}).from(user).where(and(eq(user.id,targetId),discoverableProfile(me))).limit(1);
+  if(!target)return {ok:false,error:"No matching Chat account found."};
+  await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
+  return {ok:true};
 }
 export async function updateProfile(input:{name:string;about:string;image?:string|null}) {
   const me=await currentUser();const name=input.name.trim().slice(0,80);const about=input.about.trim().slice(0,160);
@@ -331,7 +345,7 @@ export async function getGroupMembers(groupId:number) {
   const me=await currentUser();
   const [mine]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!mine)return [];
-  return db.select({userId:user.id,name:user.name,email:user.email,image:user.image,role:groupMembers.role})
+  return db.select({userId:user.id,name:user.name,image:user.image,role:groupMembers.role})
     .from(groupMembers).innerJoin(user,eq(user.id,groupMembers.userId)).where(eq(groupMembers.groupId,groupId)).orderBy(asc(groupMembers.joinedAt));
 }
 export async function manageGroupMember(input:{groupId:number;email:string;action:"add"|"remove"|"admin"|"member"}) {
@@ -486,7 +500,7 @@ export async function getMyProfile() {
 }
 export async function getBlockedUsers() {
   const me=await currentUser();
-  return db.select({id:user.id,name:user.name,email:user.email,image:user.image}).from(blockedUsers)
+  return db.select({id:user.id,name:user.name,image:user.image}).from(blockedUsers)
     .innerJoin(user,eq(user.id,blockedUsers.blockedId)).where(eq(blockedUsers.blockerId,me)).orderBy(asc(user.name));
 }
 export async function unblockUser(targetId:string) {
