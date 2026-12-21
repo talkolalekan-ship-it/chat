@@ -345,7 +345,7 @@ export async function getGroupMembers(groupId:number) {
   const me=await currentUser();
   const [mine]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!mine)return [];
-  return db.select({userId:user.id,name:user.name,email:user.email,image:user.image,role:groupMembers.role})
+  return db.select({userId:user.id,name:user.name,image:user.image,role:groupMembers.role})
     .from(groupMembers).innerJoin(user,eq(user.id,groupMembers.userId)).where(eq(groupMembers.groupId,groupId)).orderBy(asc(groupMembers.joinedAt));
 }
 export async function manageGroupMember(input:{groupId:number;email:string;action:"add"|"remove"|"admin"|"member"}) {
@@ -500,7 +500,7 @@ export async function getMyProfile() {
 }
 export async function getBlockedUsers() {
   const me=await currentUser();
-  return db.select({id:user.id,name:user.name,email:user.email,image:user.image}).from(blockedUsers)
+  return db.select({id:user.id,name:user.name,image:user.image}).from(blockedUsers)
     .innerJoin(user,eq(user.id,blockedUsers.blockedId)).where(eq(blockedUsers.blockerId,me)).orderBy(asc(user.name));
 }
 export async function unblockUser(targetId:string) {
