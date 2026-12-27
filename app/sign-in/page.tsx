@@ -37,6 +37,6 @@ export default function SignIn() {
   {error&&<small className="error" role="alert">{error}</small>}{notice&&<small className="success" role="status">{notice}</small>}
   <button disabled={busy}>{busy?(mode==="email-code"?(codeSent?"Checking code…":"Sending code…"):"Signing in…"):(mode==="email-code"?(codeSent?"Verify code":"Send Email code"):"Sign in")}</button>
   <p className="switch">New here? <Link href="/sign-up">Create an account</Link></p>
-  <p className="bibatech-credit">Made with care by <strong>BibaTech</strong><span className="bibatech-tagline">Youpe, you are stupid</span></p>
+  <p className="bibatech-credit">Made with care by <strong>BibaTech</strong><span className="bibatech-tagline">Yope, you are stupid</span></p>
  </form></div></main>;
 }
