@@ -355,3 +355,6 @@
   .chat-workspace .dashboard-footer.bibatech-credit {display:none;}
   .chat-workspace .dashboard-mobile-credit {display:block;padding:18px 8px 8px;}
 }
+
+.bibatech-credit .bibatech-tagline{display:block;margin-top:3px;font-size:11px;font-weight:500;color:inherit;}
+.chat-workspace .dashboard-footer.bibatech-credit{flex-direction:column;align-items:center;gap:0;}

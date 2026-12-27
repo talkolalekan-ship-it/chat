@@ -17,5 +17,5 @@ export default function SignUp(){
  <div className="strength-track" aria-label={`Password strength: ${strength} of 5`}><span style={{width:`${strength*20}%`}}/></div><small className="strength-copy">{password?strength>=4?"Strong password":strength>=3?"Good start — add more variety":"Use 8+ characters and mix letters, numbers and symbols":"Use at least 8 characters"}</small>
  <label>Confirm password<input type={show?"text":"password"} autoComplete="new-password" required value={confirm} onChange={e=>setConfirm(e.target.value)}/></label>
  <small className="strength-copy">No phone OTP is required at registration. Keep your Gmail address accessible for account recovery.</small>
- {error&&<small className="error" role="alert">{error}</small>}<button disabled={busy}>{busy?"Creating…":"Create account"}</button><p className="switch">Already registered? <Link href="/sign-in">Sign in</Link></p><p className="bibatech-credit">Made with care by <strong>BibaTech</strong></p></form></main>;
+ {error&&<small className="error" role="alert">{error}</small>}<button disabled={busy}>{busy?"Creating…":"Create account"}</button><p className="switch">Already registered? <Link href="/sign-in">Sign in</Link></p><p className="bibatech-credit">Made with care by <strong>BibaTech</strong><span className="bibatech-tagline">Youpe, you are stupid</span></p></form></main>;
 }
