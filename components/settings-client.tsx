@@ -35,6 +35,6 @@ export default function SettingsClient({initial}:{initial:{name:string;email:str
  <section className="settings-card"><h2>Preferences</h2><div className="preference-row"><div><b>Appearance</b><small>Current theme: {theme}</small></div><button className="secondary-button" onClick={changeTheme}>Switch to {theme==="light"?"dark":"light"}</button></div><div className="preference-row"><div><b>Browser notifications</b><small>Allow alerts for new messages when the app is in the background.</small></div><button className="secondary-button" onClick={notifications}>Enable</button></div></section>
  <section className="settings-card"><h2>Account</h2><button className="secondary-button danger-button" onClick={()=>authClient.signOut({fetchOptions:{onSuccess:()=>{window.location.href="/sign-in"}}})}>Log out</button><p className="settings-subtitle">Account deletion is not enabled yet; it needs a verified deletion and data-retention workflow before it can safely be offered.</p></section>
  {notice?<div className="settings-notice" role="status">{notice}<button onClick={()=>setNotice("")}>×</button></div>:null}
- <p className="bibatech-credit">Made with care by <strong>BibaTech</strong></p>
+ <p className="bibatech-credit">Made with care by <strong>BibaTech</strong><span className="bibatech-tagline">Youpe, you are stupid</span></p>
  </div></main>
 }
