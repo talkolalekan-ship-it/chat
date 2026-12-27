@@ -341,3 +341,17 @@
 .chat-workspace button[data-action-icon]:hover:not(:disabled) {color:var(--action-ink);background:var(--action-hover);border-color:var(--action-ink)}
 .chat-workspace button[data-action-icon]:focus-visible {outline-color:var(--action-ink)}
 .chat-workspace .update-card button[data-action-icon] {display:inline-flex;align-items:center;justify-content:center;gap:4px}
+
+/* BibaTech attribution: visible without changing the chat or auth layout. */
+.bibatech-credit {margin:0;min-width:0;text-align:center;font-size:12px;line-height:1.45;font-weight:500;color:#52675a;letter-spacing:.01em;}
+.bibatech-credit strong {font-weight:800;color:#087753;}
+.auth-card .bibatech-credit, .auth-redesign .auth-card .bibatech-credit {margin:6px 0 0;padding-top:16px;border-top:1px solid #e3ece6;font-size:12px;color:#52675a;}
+.chat-workspace .dashboard-footer.bibatech-credit {display:flex;justify-content:center;align-items:baseline;gap:4px;font-size:12px;color:#52675a;flex:none;}
+.dashboard-mobile-credit {display:none;}
+.settings-content > .bibatech-credit {padding:16px 0;}
+.theme-dark .bibatech-credit, .theme-dark .dashboard-footer.bibatech-credit {color:#b9c9c0;}
+.theme-dark .bibatech-credit strong {color:#8ee0ae;}
+@media (max-width:720px) {
+  .chat-workspace .dashboard-footer.bibatech-credit {display:none;}
+  .chat-workspace .dashboard-mobile-credit {display:block;padding:18px 8px 8px;}
+}
