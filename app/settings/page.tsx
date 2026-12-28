@@ -5,5 +5,5 @@ import SettingsClient from "@/components/settings-client";
 export default async function SettingsPage(){
  const session=await auth.api.getSession({headers:await headers()});
  if(!session?.user)redirect("/sign-in");
- return <SettingsClient initial={{name:session.user.name,email:session.user.email}}/>;
+ return <SettingsClient key={session.user.id} initial={{id:session.user.id,name:session.user.name,email:session.user.email}}/>;
 }
