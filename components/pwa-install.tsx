@@ -47,7 +47,7 @@ export default function PwaInstall() {
   }, []);
 
   if (installed || dismissed || (!prompt && !manual && !showHelp) ||
-    (path !== "/sign-in" && path !== "/settings")) return null;
+    (path !== "/sign-in" && path !== "/settings" && path !== "/install")) return null;
 
   const install = async () => {
     if (!prompt) { setShowHelp(true); return; }

@@ -1,5 +1,5 @@
 /* Chat73 service worker: one notification owner across all browser tabs. */
-const OFFLINE_CACHE="chat73-offline-v1";
+const OFFLINE_CACHE="chat73-offline-v2";
 const OFFLINE_URL="/offline.html";
 self.addEventListener("install", event => {
   event.waitUntil((async()=>{try{const cache=await caches.open(OFFLINE_CACHE);await cache.add(new Request(OFFLINE_URL,{cache:"reload",credentials:"omit"}))}catch{}await self.skipWaiting()})());
