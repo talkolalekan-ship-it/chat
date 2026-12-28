@@ -12,7 +12,7 @@ export default function SignIn() {
  async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError("");setNotice("");
   try{
    if(mode==="phone"){const normalized=phone.replace(/\D/g,"");if(!phone.trim().startsWith("+")||normalized.length<10||normalized.length>15){setError("Enter your full international phone number, including + and country code.");return}
-    const r=await authClient.signIn.username({username:normalized,password});if(r.error)setError(r.error.message||"Sign in failed.");else window.location.href="/";
+    const r=await authClient.signIn.username({username:normalized,password,rememberMe});if(r.error)setError(r.error.message||"Sign in failed.");else window.location.href="/";
    }else if(mode==="email-password"){const r=await authClient.signIn.email({email:email.trim().toLowerCase(),password,rememberMe});if(r.error)setError(r.error.message||"Sign in failed.");else window.location.href="/";
    }else if(!codeSent){const r=await authClient.emailOtp.sendVerificationOtp({email:email.trim().toLowerCase(),type:"sign-in"});if(r.error)setError(r.error.message||"Could not send your code.");else{setCodeSent(true);setNotice("If this email belongs to an account, a sign-in code has been sent.")}}
    else{const r=await authClient.signIn.emailOtp({email:email.trim().toLowerCase(),otp});if(r.error)setError(r.error.message||"That code is invalid or expired.");else window.location.href="/"}
