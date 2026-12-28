@@ -19,6 +19,14 @@ function allowed(me:string){
  const blocked=db.select({id:blockedUsers.id}).from(blockedUsers).where(or(and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,user.id)),and(eq(blockedUsers.blockerId,user.id),eq(blockedUsers.blockedId,me))));
  return and(sql`${user.id} <> ${me}`,sql`not exists (${blocked})`);
 }
+function knownPeople(me:string){
+ const own=db.select({id:contacts.id}).from(contacts).where(and(eq(contacts.userId,me),eq(contacts.contactUserId,user.id)));
+ // Correlated EXISTS keeps one row per person even with many messages.
+ // Only direct chats involving the signed-in account qualify (not shared groups).
+ const sent=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.senderId,me),eq(messages.recipientId,user.id)));
+ const received=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.recipientId,me),eq(messages.senderId,user.id)));
+ return or(sql`exists (${own})`,sql`exists (${sent})`,sql`exists (${received})`);
+}
 function matchName(q:string){
  const digits=q.replace(/\D/g,"");
  if(/^\+?[\d\s().-]+$/.test(q)&&digits.length>=10&&digits.length<=15)return eq(user.phoneNumber,"+"+digits);
@@ -38,15 +46,10 @@ export async function pickerPeople(expected:string,mode:PickMode,query:string,gr
    return db.select({id:user.id,name:user.name,image:user.image,role:groupMembers.role}).from(groupMembers).innerJoin(user,eq(user.id,groupMembers.userId)).where(and(eq(groupMembers.groupId,groupId),sql`${user.id} <> ${group.creator}`,q?ilike(user.name,`%${q.replace(/[\\%_]/g,"\\$&")}%`):undefined)).orderBy(asc(user.name),asc(user.id)).limit(100);
   }
  }
- const own=db.select({id:contacts.id}).from(contacts).where(and(eq(contacts.userId,me),eq(contacts.contactUserId,user.id)));
- // Correlated EXISTS keeps one row per person even with many messages.
- // Only direct chats involving the signed-in account qualify (not shared groups).
- const sent=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.senderId,me),eq(messages.recipientId,user.id)));
- const received=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.recipientId,me),eq(messages.senderId,user.id)));
- const known=or(sql`exists (${own})`,sql`exists (${sent})`,sql`exists (${received})`);
+ const known=knownPeople(me);
  const current=mode==="members"&&validInt(groupId)?db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,user.id))):null;
  return db.select({id:user.id,name:user.name,image:user.image,role:sql<string|null>`null`}).from(user)
-  .where(and(allowed(me),mode==="forward"?sql`exists (${own})`:q.length<2?known:undefined,q.length>=2?matchName(q):undefined,current?sql`not exists (${current})`:undefined))
+  .where(and(allowed(me),mode==="forward"||q.length<2?known:undefined,q.length>=2?matchName(q):undefined,current?sql`not exists (${current})`:undefined))
   .orderBy(mode==="forward"?asc(user.name):sql`case when ${known} then 0 else 1 end`,asc(user.name),asc(user.id)).limit(100);
 }
 
@@ -54,8 +57,8 @@ export async function forwardByContact(expected:string,messageId:number,targetId
  const me=await account(expected);
  if(!validInt(messageId)||!validId(targetId))return {ok:false,error:"Invalid message or recipient."};
  const result=await db.transaction(async tx=>{
-  const [target]=await tx.select({id:user.id}).from(contacts).innerJoin(user,eq(user.id,contacts.contactUserId)).where(and(eq(contacts.userId,me),eq(user.id,targetId),allowed(me))).limit(1);
-  if(!target)return {ok:false,error:"That contact is unavailable."} as const;
+  const [target]=await tx.select({id:user.id}).from(user).where(and(eq(user.id,targetId),allowed(me),knownPeople(me))).limit(1);
+  if(!target)return {ok:false,error:"That chat or contact is unavailable."} as const;
   const [source]=await tx.select().from(messages).where(and(eq(messages.id,messageId),isNull(messages.deletedAt))).limit(1).for("share");
   if(!source)return {ok:false,error:"Message unavailable."} as const;
   if(source.groupId!==null){
