@@ -1,0 +1,20 @@
+.picker {
+  box-sizing: border-box;
+  width: min(100%, 360px);
+  color: inherit;
+  background: var(--card, Canvas);
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 18px;
+  box-shadow: 0 12px 32px #12312924;
+  padding: 12px;
+}
+.heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 4px 10px; }
+.heading strong { font-size: 14px; }
+.heading span { font-size: 11px; opacity: .75; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.sticker { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px 8px; min-width: 0; min-height: 72px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; transition: transform .16s ease, background-color .16s ease; }
+.sticker span { font-size: 10px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.sticker:hover, .sticker:focus-visible { background: color-mix(in srgb, #1fa883 14%, transparent); border-color: #1fa883; }
+.sticker:focus-visible { outline: 2px solid #1fa883; outline-offset: 2px; }
+.sticker:active { transform: scale(.94); }
+@media (prefers-reduced-motion: reduce) { .sticker { transition: none; } .sticker:active { transform: none; } }
