@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MessageCircle, CircleDot, Phone, Users, UsersRound, Plus, Search, Settings, UserRound, Video, Image as ImageIcon, X, Sun, Moon, Bell, PhoneCall, ArrowDownLeft, ArrowUpRight, PhoneMissed, ArrowLeft, Ellipsis, Mic, Paperclip, Send, LogOut, Smile } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { deletedPlaceholder, reconcileMessage, currentSearch } from "@/lib/message-reliability";
+import VoiceNoteComposer from "@/components/voice-note-composer";
+import { useDeviceNotifications, clearDeviceNotifications } from "@/lib/device-notifications";
 import { chatView, cancelRefresh, runRefresh, type RefreshFlight } from "@/lib/chat-view-client";
 import ChatAssistant from "@/components/chat-assistant";
 import CallPanel, { type CallPanelHandle } from "@/components/call-panel";
@@ -12,12 +15,12 @@ type Person={id:string;name:string;image:string|null;lastBody:string|null;lastAt
 type SearchPerson={id:string;name:string;image:string|null};
 type MessageSearchResult={id:number;body:string;createdAt:Date;senderId:string};
 type Group={id:number;name:string;description:string|null;createdAt:Date};
-type Message={id:number;body:string;replyToId?:number|null;fromMe:boolean;createdAt:string;read:boolean;edited?:boolean;deleted?:boolean;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;reactions?:{emoji:string;userId:string}[]};
-type GroupMessage={id:number;body:string;replyToId?:number|null;fromMe:boolean;senderName:string;createdAt:string;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;edited?:boolean;deleted?:boolean;reactions?:{emoji:string;userId:string}[]};
+type Message={id:number;body:string;replyToId?:number|null;fromMe:boolean;createdAt:string;read:boolean;edited?:boolean;deleted?:boolean;revision?:string|null;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;reactions?:{emoji:string;userId:string}[]};
+type GroupMessage={id:number;body:string;replyToId?:number|null;fromMe:boolean;senderName:string;createdAt:string;attachmentUrl?:string|null;attachmentType?:string|null;attachmentName?:string|null;edited?:boolean;deleted?:boolean;revision?:string|null;reactions?:{emoji:string;userId:string}[]};
 type Status={id:number;userId:string;name:string;text:string|null;mediaUrl?:string|null;mediaType?:string|null;own:boolean;createdAt:string;expiresAt:string};
 type CallHistoryItem={id:number;partnerId:string;partnerName:string;kind:string;status:string;direction:string;createdAt:Date};
 export default function ChatHome({me}:{me:{id:string;name:string;email:string}}){
- const [dashboard,setDashboard]=useState<"chats"|"updates"|"calls"|"contacts"|"communities">("chats");const [showQuickAdd,setShowQuickAdd]=useState(false);const [chatFilter,setChatFilter]=useState<"all"|"unread"|"groups">("all");const [callHistory,setCallHistory]=useState<CallHistoryItem[]>([]);
+ const [dashboard,setDashboard]=useState<"chats"|"updates"|"calls"|"contacts"|"communities">("chats");const [notificationDashboard,setNotificationDashboard]=useState(false);const [showQuickAdd,setShowQuickAdd]=useState(false);const [chatFilter,setChatFilter]=useState<"all"|"unread"|"groups">("all");const [callHistory,setCallHistory]=useState<CallHistoryItem[]>([]);
  const [loadingInbox,setLoadingInbox]=useState(true);const [inboxError,setInboxError]=useState(false);
  const inboxFlight=useRef<RefreshFlight|null>(null);const threadFlight=useRef<RefreshFlight|null>(null);
  const [chats,setChats]=useState<Person[]>([]);const [presence,setPresence]=useState<{online:boolean;lastSeen:string|null}>({online:false,lastSeen:null});const [typing,setTyping]=useState(false);const [groups,setGroups]=useState<Group[]>([]);
@@ -28,11 +31,13 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  const [statusNotice,setStatusNotice]=useState("");
  const [statusFeedError,setStatusFeedError]=useState(false);
  const statusRequest=useRef(0);
- const [draft,setDraft]=useState("");const [replyTo,setReplyTo]=useState<{id:number;body:string}|null>(null);const [phone,setPhone]=useState("");const [notice,setNotice]=useState("");const [uploading,setUploading]=useState(false);const [pushEnabled,setPushEnabled]=useState(false);const [viewingStatus,setViewingStatus]=useState<Status|null>(null);const [recording,setRecording]=useState(false);const [theme,setTheme]=useState<"light"|"dark">("light");const recorderRef=useRef<MediaRecorder|null>(null);const chunksRef=useRef<Blob[]>([]);const [searchTerm,setSearchTerm]=useState("");const [searchResults,setSearchResults]=useState<SearchPerson[]>([]);const [messageSearch,setMessageSearch]=useState("");const [messageResults,setMessageResults]=useState<MessageSearchResult[]>([]);
+ const [draft,setDraft]=useState("");const [replyTo,setReplyTo]=useState<{id:number;body:string}|null>(null);const [phone,setPhone]=useState("");const [notice,setNotice]=useState("");const [uploading,setUploading]=useState(false);const [viewingStatus,setViewingStatus]=useState<Status|null>(null);const [theme,setTheme]=useState<"light"|"dark">("light");const [searchTerm,setSearchTerm]=useState("");const [searchResults,setSearchResults]=useState<SearchPerson[]>([]);const [messageSearch,setMessageSearch]=useState("");const [messageResults,setMessageResults]=useState<MessageSearchResult[]>([]);
  const [callHeaderTarget,setCallHeaderTarget]=useState<HTMLDivElement|null>(null);
  const callActions=useRef<CallPanelHandle|null>(null);
  const [events,setEvents]=useState<EventSource|null>(null);
  const [showMessageSearch,setShowMessageSearch]=useState(false);
+ const searchOpen=useRef(false);const searchSequence=useRef(0);const [searchBusy,setSearchBusy]=useState(false);const [searchPerformed,setSearchPerformed]=useState(false);
+ const {enabled:pushEnabled,busy:pushBusy,toggle:enableNotifications}=useDeviceNotifications(me.id,setNotice);
  const [emojiOpen,setEmojiOpen]=useState(false);
  const composerInput=useRef<HTMLInputElement>(null);
  const [showSafety,setShowSafety]=useState(false);
@@ -51,6 +56,9 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  const timeFmt=useMemo(()=>new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}),[]);
  const shortTime=(value:Date|string)=>timeFmt.format(new Date(value));
  const activeMessages=active?messages:groupMessages;
+ const unreadTotal=chats.reduce((sum,chat)=>sum+(chat.unreadCount??0),0);
+ const loadedMessages=useRef<(Message|GroupMessage)[]>([]);const receiptInFlight=useRef(new Set<number>());
+ useLayoutEffect(()=>{loadedMessages.current=activeMessages},[activeMessages]);
  const refreshChats=useCallback(()=>runRefresh(inboxFlight,me.id,
   controller=>chatView<{chats:Person[];groups:Group[]}>(me.id,{view:"inbox"},controller),
   next=>{setChats(next.chats);setGroups(next.groups);setInboxError(false)},
@@ -70,12 +78,12 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
    next=>{setGroupMessages(previous=>mergeRecent(previous,next));setThreadError(false)},onError,onSettled);
   return false;
  },[me.id,threadKey,partnerId,groupId]);
- function mergeRecent<T extends {id:number}>(previous:T[],fresh:T[]):T[]{
+ function mergeRecent<T extends {id:number;deleted?:boolean;revision?:string|null;read?:boolean}>(previous:T[],fresh:T[]):T[]{
   if(fresh.length===0)return previous;
   const viewport=messageViewport.current;
   if(viewport&&viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120&&!viewportState.current)viewportState.current={mode:"bottom"};
-  const ids=new Set(fresh.map(item=>item.id));
-  return [...previous.filter(item=>!ids.has(item.id)),...fresh].sort((a,b)=>a.id-b.id);
+  const old=new Map(previous.map(item=>[item.id,item]));const ids=new Set(fresh.map(item=>item.id));
+  return [...previous.filter(item=>!ids.has(item.id)),...fresh.map(item=>reconcileMessage(old.get(item.id),item))].sort((a,b)=>a.id-b.id);
  }
  async function loadHistory(){
   const earliest=activeMessages[0]?.id;
@@ -110,7 +118,7 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  const visibleGroups=groups.filter(group=>!query||group.name.toLowerCase().includes(query));
  useEffect(()=>{void refreshChats();const saved=localStorage.getItem("chat-theme");if(saved==="dark"||saved==="light")setTheme(saved)},[refreshChats]);
  useEffect(()=>{if(dashboard==="calls")void refreshCallHistory();if(dashboard==="updates")void refreshStatuses()},[dashboard,refreshCallHistory,refreshStatuses]);
- useEffect(()=>{if(!("serviceWorker" in navigator))return; navigator.serviceWorker.getRegistration("/sw.js").then(reg=>reg?.pushManager.getSubscription()).then(sub=>setPushEnabled(!!sub)).catch(()=>{})},[]);
+
  useEffect(()=>{
   const update=()=>{if(document.visibilityState==="visible")void heartbeat().catch(()=>{})};
   update();const timer=setInterval(update,25000);
@@ -132,6 +140,53 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   document.addEventListener("visibilitychange",check);
   return()=>{cancelled=true;controller?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",check)};
  },[partnerId,me.id]);
+ // Read receipts are acknowledgments of actually visible incoming messages,
+ // not a side effect of loading the conversation or its entire unread history.
+ useEffect(()=>{
+  if(!partnerId||!threadKey)return;
+  const selection=threadSelection.current;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const viewport=messageViewport.current;if(!viewport)return;
+  const flush=async()=>{
+   if(document.visibilityState!=="visible"||selectedThread.current!==threadKey||threadSelection.current!==selection||(notificationDashboard&&window.matchMedia("(max-width:720px)").matches))return;
+   const rect=viewport.getBoundingClientRect();
+   const ids=messages.filter(m=>!m.fromMe&&!m.read&&!receiptInFlight.current.has(m.id)).filter(m=>{
+    const node=viewport.querySelector<HTMLElement>('[data-message-id="'+m.id+'"]');if(!node)return false;
+    const r=node.getBoundingClientRect();return Math.min(rect.bottom,r.bottom)-Math.max(rect.top,r.top)>=Math.min(20,r.height)&&r.height>0;
+   }).slice(0,120).map(m=>m.id);
+   if(!ids.length)return;
+   ids.forEach(id=>receiptInFlight.current.add(id));
+   const set=new Set(ids);
+   try{
+    await chatView<{ok:boolean}>(me.id,{view:"ack",partnerId,ids});
+    if(selectedThread.current===threadKey&&threadSelection.current===selection){
+     setMessages(previous=>previous.map(m=>set.has(m.id)?{...m,read:true}:m));void refreshChats();
+    }
+   }catch{}finally{if(threadSelection.current===selection)ids.forEach(id=>receiptInFlight.current.delete(id))}
+  };
+  const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>void flush(),250)};
+  schedule();viewport.addEventListener("scroll",schedule,{passive:true});document.addEventListener("visibilitychange",schedule);
+  return()=>{clearTimeout(timer);viewport.removeEventListener("scroll",schedule);document.removeEventListener("visibilitychange",schedule)};
+ },[me.id,partnerId,threadKey,messages,refreshChats,notificationDashboard]);
+ // Reconcile edited/deleted rows from older pages in bounded batches, without
+ // repeatedly loading entire conversations or invalidating the fast latest page.
+ useEffect(()=>{
+  if(!threadKey)return;
+  const selection=threadSelection.current;let cursor=0,busy=false,controller:AbortController|undefined;
+  const check=async()=>{
+   if(busy||document.visibilityState!=="visible"||selectedThread.current!==threadKey||threadSelection.current!==selection)return;
+   const older=loadedMessages.current.slice(0,-80);if(!older.length)return;
+   if(cursor>=older.length)cursor=0;
+   const ids=older.slice(cursor,cursor+120).map(m=>m.id);cursor+=ids.length;
+   busy=true;controller=new AbortController();
+   try{
+    if(partnerId){const next=await chatView<Message[]>(me.id,{view:"direct",partnerId,ids},controller);if(threadSelection.current===selection&&selectedThread.current===threadKey)setMessages(previous=>mergeRecent(previous,next))}
+    else if(groupId!==undefined){const next=await chatView<GroupMessage[]>(me.id,{view:"group",groupId,ids},controller);if(threadSelection.current===selection&&selectedThread.current===threadKey)setGroupMessages(previous=>mergeRecent(previous,next))}
+   }catch{}finally{busy=false}
+  };
+  const timer=setInterval(()=>void check(),15000);document.addEventListener("visibilitychange",check);window.addEventListener("online",check);
+  return()=>{controller?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",check);window.removeEventListener("online",check)};
+ },[me.id,threadKey,partnerId,groupId]);
  const isDrafting=!!draft.trim();
  useEffect(()=>{
   if(!partnerId||!isDrafting)return;
@@ -155,15 +210,7 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   setEvents(source);
   const refresh=()=>{void refreshDispatch.current();void refreshChats()};
   let debounce:ReturnType<typeof setTimeout>|undefined;
-  let lastNotification=0;
-  const onMessage=(event:MessageEvent)=>{
-   clearTimeout(debounce);debounce=setTimeout(refresh,110);
-   let incoming=false;
-   try{incoming=JSON.parse(event.data).incoming===true}catch{}
-   if(incoming&&document.visibilityState==="hidden"&&Date.now()-lastNotification>5000&&"Notification" in window&&Notification.permission==="granted"){
-    lastNotification=Date.now();try{new Notification("New message",{body:"You received a new message."})}catch{}
-   }
-  };
+  const onMessage=()=>{clearTimeout(debounce);debounce=setTimeout(refresh,110)};
   const onVisibility=()=>{if(document.visibilityState==="visible")refresh()};
   const onOnline=()=>{if(document.visibilityState==="visible")refresh()};
   source.addEventListener("message",onMessage);
@@ -205,40 +252,35 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   }
  }
  async function uploadToCloud(file:File,mimeType=file.type){if(file.size>25*1024*1024)throw new Error("Files must be 25 MB or smaller.");const signed=await fetch("/api/uploads/signature",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mimeType})});const config=await signed.json();if(!signed.ok)throw new Error(config.error||"Media storage is unavailable.");const data=new FormData();data.append("file",file);data.append("api_key",config.apiKey);data.append("timestamp",String(config.timestamp));data.append("folder",config.folder);data.append("signature",config.signature);const uploaded=await fetch(`https://api.cloudinary.com/v1_1/${config.cloudName}/${config.resourceType}/upload`,{method:"POST",body:data});const result=await uploaded.json();if(!uploaded.ok)throw new Error(result.error?.message||"Upload failed.");if(typeof result.secure_url!=="string")throw new Error("Media storage didn’t return an upload URL. Try again.");return result.secure_url}
- async function startVoiceNote(){if(!active&&!activeGroup){setNotice("Open a conversation first.");return}try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const recorder=new MediaRecorder(stream);recorderRef.current=recorder;chunksRef.current=[];recorder.ondataavailable=event=>{if(event.data.size)chunksRef.current.push(event.data)};recorder.onstop=async()=>{stream.getTracks().forEach(track=>track.stop());const blob=new Blob(chunksRef.current,{type:recorder.mimeType||"audio/webm"});if(blob.size){const file=new File([blob],"voice-note.webm",{type:blob.type||"audio/webm"});setUploading(true);try{const url=await uploadToCloud(file);const result=await sendAttachment({recipientId:active?.id,groupId:activeGroup?.id,url,mimeType:file.type.split(";")[0],name:file.name,size:file.size});if(!result.ok)throw new Error(result.error||"Could not send voice note.");await refreshMessages();setNotice("Voice note sent.")}catch(err){setNotice(err instanceof Error?err.message:"Voice note upload failed.")}finally{setUploading(false)}}};recorder.start();setRecording(true)}catch{setNotice("Microphone access was denied or is unavailable.")}}
- function stopVoiceNote(){recorderRef.current?.stop();setRecording(false)}
+ async function sendRecordedVoice(file:File,scopeKey:string){
+  const selection=threadSelection.current;
+  if(scopeKey!==threadKey||selectedThread.current!==scopeKey)throw Error("Conversation changed. Start a new recording.");
+  const mime=file.type.split(";")[0];
+  setUploading(true);
+  try{
+   const url=await uploadToCloud(file,mime);
+   if(selectedThread.current!==scopeKey||threadSelection.current!==selection)throw Error("Conversation changed. Recording was not sent.");
+   const result=await sendAttachment({recipientId:partnerId,groupId,url,mimeType:mime,name:file.name,size:file.size});
+   if(!result.ok)throw Error(result.error||"Could not send voice note.");
+   if(selectedThread.current===scopeKey&&threadSelection.current===selection){void refreshMessages();setNotice("Voice note sent.")}
+   void refreshChats();
+  }finally{setUploading(false)}
+ }
  async function handleAttachment(e:React.ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0];e.target.value="";if(!file)return;if(!active&&!activeGroup){setNotice("Open a conversation first.");return}setUploading(true);try{const url=await uploadToCloud(file);const r=await sendAttachment({recipientId:active?.id,groupId:activeGroup?.id,url,mimeType:file.type.split(";")[0],name:file.name,size:file.size});if(!r.ok)throw new Error(r.error||"Could not send attachment.");await refreshMessages();await refreshChats();setNotice("Attachment sent.")}catch(err){setNotice(err instanceof Error?err.message:"Upload failed.")}finally{setUploading(false)}}
 
  async function manageActiveGroup(){if(!activeGroup)return;const email=window.prompt("Enter the registered email address of the group member");if(!email)return;const action=window.prompt("Choose: add, remove, admin, or member","add");if(!action||!["add","remove","admin","member"].includes(action))return;const r=await manageGroupMember({groupId:activeGroup.id,email,action:action as "add"|"remove"|"admin"|"member"});setNotice(r.ok?"Group updated.":r.error||"Could not update group.");}
- async function runMessageSearch(e:FormEvent){e.preventDefault();const results=await searchMessages({query:messageSearch,partnerId:active?.id,groupId:activeGroup?.id});setMessageResults(results as MessageSearchResult[])}
+ async function runMessageSearch(e:FormEvent){
+  e.preventDefault();if(!searchOpen.current||messageSearch.trim().length<2)return;
+  const started={thread:threadSelection.current,request:++searchSequence.current};setSearchBusy(true);setSearchPerformed(false);setMessageResults([]);
+  try{const results=await searchMessages({query:messageSearch,partnerId:active?.id,groupId:activeGroup?.id});if(currentSearch(started,threadSelection.current,searchSequence.current,searchOpen.current)){setMessageResults(results as MessageSearchResult[]);setSearchPerformed(true)}}
+  catch{if(currentSearch(started,threadSelection.current,searchSequence.current,searchOpen.current))setNotice("Couldn’t search messages. Try again.")}
+  finally{if(currentSearch(started,threadSelection.current,searchSequence.current,searchOpen.current))setSearchBusy(false)}
+ }
+ function clearSearch(){searchSequence.current++;setMessageSearch("");setMessageResults([]);setSearchBusy(false);setSearchPerformed(false)}
+ function toggleSearch(){const next=!searchOpen.current;searchOpen.current=next;setShowMessageSearch(next);clearSearch()}
  async function runSearch(e:FormEvent){e.preventDefault();const found=await searchUsers(searchTerm);setSearchResults(found as SearchPerson[])}
  async function addSearchResult(person:SearchPerson){const r=await addContactById(person.id);if(!r.ok)setNotice(r.error||"Could not add contact");else{setNotice("Contact added.");setSearchResults([]);setSearchTerm("");await refreshChats()}}
  async function handleProfilePhoto(e:React.ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0];e.target.value="";if(!file)return;if(!file.type.startsWith("image/")){setNotice("Choose an image file.");return}setUploading(true);try{const url=await uploadToCloud(file);const result=await updateProfilePhoto(url);setNotice(result.ok?"Profile photo updated.":result.error||"Could not update profile photo.")}catch(err){setNotice(err instanceof Error?err.message:"Profile photo upload failed.")}finally{setUploading(false)}}
- async function enableNotifications(){
-  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){setNotice("This browser does not support background notifications.");return}
-  if(!window.isSecureContext){setNotice("Notifications require HTTPS.");return}
-  try{
-   const registration=await navigator.serviceWorker.register("/sw.js");
-   if(pushEnabled){
-    const existing=await registration.pushManager.getSubscription();
-    if(existing){await fetch("/api/push/subscription",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:existing.endpoint})});await existing.unsubscribe()}
-    setPushEnabled(false);setNotice("Background notifications disabled.");return;
-   }
-   let permission=Notification.permission;
-   if(permission!=="granted")permission=await Notification.requestPermission();
-   if(permission!=="granted"){setNotice("Allow notifications in your browser settings to enable alerts.");return}
-   const keyResponse=await fetch("/api/push/public-key");
-   const keyData=await keyResponse.json();
-   if(!keyResponse.ok||!keyData.publicKey)throw new Error(keyData.error||"Push notifications are not configured on the server.");
-   const padding="=".repeat((4-keyData.publicKey.length%4)%4);
-   const raw=atob((keyData.publicKey+padding).replace(/-/g,"+").replace(/_/g,"/"));
-   const applicationServerKey=Uint8Array.from(raw,(char)=>char.charCodeAt(0));
-   const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
-   const saved=await fetch("/api/push/subscription",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(subscription.toJSON())});
-   if(!saved.ok){await subscription.unsubscribe();const failure=await saved.json().catch(()=>({}));throw new Error(failure.error||"Could not save this device for notifications.")}
-   setPushEnabled(true);setNotice("Background notifications enabled on this device.");
-  }catch(error){setNotice(error instanceof Error?error.message:"Could not enable notifications.")}
- }
  async function editMyProfile(){const name=window.prompt("Your display name",me.name);if(name===null)return;const about=window.prompt("About you (up to 160 characters)","");if(about===null)return;const r=await updateProfile({name,about});setNotice(r.ok?"Profile updated.":r.error||"Could not update profile")}
  async function safetyAction(action:"block"|"report"){if(!active)return;if(action==="block"){if(!window.confirm("Block this contact? They will be removed from your contacts."))return;const r=await blockUser(active.id);if(!r.ok)setNotice(r.error||"Could not block user");else{setNotice("Contact blocked.");closeConversation();await refreshChats()}}else{const reason=window.prompt("Report reason: spam, harassment, impersonation, inappropriate content, or other");if(!reason)return;const details=window.prompt("Additional details (optional)","")||"";const r=await reportUser(active.id,reason.toLowerCase(),details);setNotice(r.ok?"Report submitted.":r.error||"Could not submit report")}}
  async function add(e:FormEvent){e.preventDefault();const r=await addContact(phone);if(!r.ok)setNotice(r.error||"Could not add contact");else{setPhone("");setNotice("Contact added.");await refreshChats()}}
@@ -246,17 +288,31 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
  function newStatus(mode:StatusMode){openDashboard("updates");setStatusNotice("");setStatusComposer(mode)}
  function onStatusPosted(status:PublishedStatus){statusRequest.current++;setStatusFeedError(false);setStatuses(previous=>[status,...previous.filter(item=>item.id!==status.id)]);setStatusComposer(null);setStatusNotice("Status posted for 24 hours.")}
 
- async function groupMessageAction(m:GroupMessage,action:"edit"|"delete"|"like"){if(action==="edit"){const next=window.prompt("Edit your message",m.body);if(next===null)return;const result=await editMessage(m.id,next);if(!result.ok)setNotice(result.error||"Could not edit message")}else if(action==="delete"){if(!window.confirm("Delete this message for everyone?"))return;const result=await deleteMessage(m.id);if(!result.ok)setNotice(result.error||"Could not delete message")}else{const result=await toggleReaction(m.id,"❤️");if(!result.ok)setNotice(result.error||"Could not react")}await refreshMessages()}
  function startReply(m:{id:number;body:string}){setReplyTo({id:m.id,body:m.body})}
  async function copyMessage(body:string){try{await navigator.clipboard.writeText(body);setNotice("Message copied.")}catch{setNotice("Couldn’t copy automatically. Select the message text and copy it.")}}
  async function forward(m:{id:number}){const email=window.prompt("Forward this message to a registered user email");if(!email)return;const r=await forwardMessage(m.id,email);setNotice(r.ok?"Message forwarded.":r.error||"Could not forward message.");await refreshChats()}
- async function messageAction(m:Message,action:"edit"|"delete"|"like"){if(action==="edit"){const next=window.prompt("Edit your message",m.body);if(next===null)return;const result=await editMessage(m.id,next);if(!result.ok)setNotice(result.error||"Could not edit message")}else if(action==="delete"){if(!window.confirm("Delete this message for everyone?"))return;const result=await deleteMessage(m.id);if(!result.ok)setNotice(result.error||"Could not delete message")}else{const result=await toggleReaction(m.id,"❤️");if(!result.ok)setNotice(result.error||"Could not react")}await refreshMessages()}
+ async function messageAction(m:Message|GroupMessage,action:"edit"|"delete"|"like"){
+  const selection=threadSelection.current,key=threadKey;
+  const stillCurrent=()=>selectedThread.current===key&&threadSelection.current===selection;
+  try{
+   if(action==="edit"){
+    const next=window.prompt("Edit your message",m.body);if(next===null)return;
+    const result=await editMessage(m.id,next);if(!result.ok){if(stillCurrent())setNotice(result.error);return}
+    if(stillCurrent()){const apply=<T extends Message|GroupMessage>(rows:T[])=>rows.map(item=>item.id===m.id?reconcileMessage(item,{...item,body:result.body,edited:true,revision:result.revision}):item);setMessages(apply);setGroupMessages(apply);clearSearch()}
+   }else if(action==="delete"){
+    if(!window.confirm("Delete this message for everyone in Chat73? Saved or downloaded copies cannot be recalled."))return;
+    const result=await deleteMessage(m.id);if(!result.ok){if(stillCurrent())setNotice(result.error);return}
+    if(stillCurrent()){const apply=<T extends Message|GroupMessage>(rows:T[])=>rows.map(item=>item.id===m.id?deletedPlaceholder({...item,deleted:true,revision:result.revision}):item);setMessages(apply);setGroupMessages(apply);setReplyTo(current=>current?.id===m.id?null:current);clearSearch()}
+   }else{const result=await toggleReaction(m.id,"❤️");if(!result.ok&&stillCurrent())setNotice(result.error||"Could not react")}
+   if(stillCurrent())void refreshMessages();void refreshChats();
+  }catch{if(stillCurrent())setNotice("Couldn’t update this message. Try again.")}
+ }
  function selectThread(next:string){
   if(selectedThread.current===next)return false;
   selectedThread.current=next;threadSelection.current++;
-  cancelRefresh(threadFlight);
+  cancelRefresh(threadFlight);receiptInFlight.current.clear();searchOpen.current=false;clearSearch();
   setMessages([]);setGroupMessages([]);setDraft("");setReplyTo(null);
-  setMessageSearch("");setMessageResults([]);setShowMessageSearch(false);setShowSafety(false);setEmojiOpen(false);
+  setShowMessageSearch(false);setShowSafety(false);setEmojiOpen(false);
   setPresence({online:false,lastSeen:null});setTyping(false);
   setHistoryComplete(false);setLoadingHistory(false);setThreadError(false);setLoadingThread(!!next);
   viewportState.current={mode:"bottom"};return true;
@@ -267,30 +323,36 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   const value=draft.slice(0,start)+emoji+draft.slice(end);if(value.length>4000)return;
   setDraft(value);setEmojiOpen(false);requestAnimationFrame(()=>{if(document.activeElement!==field)field.focus();field.setSelectionRange(start+emoji.length,start+emoji.length)});
  }
- function closeConversation(){selectThread("");setActive(null);setActiveGroup(null)}
- function openPerson(p:Person){if(selectThread("direct:"+p.id)){setActive(p);setActiveGroup(null)}}
- function openGroup(g:Group){if(selectThread("group:"+g.id)){setActive(null);setActiveGroup(g)}}
+ function closeConversation(){setNotificationDashboard(false);selectThread("");setActive(null);setActiveGroup(null)}
+ function openPerson(p:Person){setNotificationDashboard(false);if(selectThread("direct:"+p.id)){setActive(p);setActiveGroup(null)}}
+ function openGroup(g:Group){setNotificationDashboard(false);if(selectThread("group:"+g.id)){setActive(null);setActiveGroup(g)}}
  function openDashboard(view:typeof dashboard){setDashboard(view);setSearchTerm("");setShowQuickAdd(false);closeConversation()}
- return <main className={"shell "+(theme==="dark"?"theme-dark":"")+" dashboard-shell chat-workspace"}>
+ useEffect(()=>{
+  const route=(value:string)=>{const view=new URL(value,location.origin).searchParams.get("notifications");if(view==="calls"||view==="chats"){setDashboard(view);setNotificationDashboard(true)}};
+  const url=new URL(location.href);if(url.searchParams.has("notifications")){route(url.href);url.searchParams.delete("notifications");history.replaceState(history.state,"",url.pathname+url.search+url.hash)};
+  const onRoute=(event:MessageEvent)=>{if(event.data?.type==="chat73-notification-route"&&(event.data.route==="/?notifications=calls"||event.data.route==="/?notifications=chats"))route(event.data.route)};
+  navigator.serviceWorker?.addEventListener("message",onRoute);return()=>navigator.serviceWorker?.removeEventListener("message",onRoute);
+ },[]);
+ return <main className={"shell "+(theme==="dark"?"theme-dark":"")+" dashboard-shell chat-workspace"+(notificationDashboard?" notification-dashboard":"")}>
  <aside className="sidebar">
   <header className="side-head dashboard-head">
    <div className="workspace-brand"><span className="workspace-mark" aria-hidden="true"><MessageCircle size={21}/></span><div><div className="brand">Chat<span>73</span></div><small>{me.name}</small></div></div>
    <div className="head-actions">
     <button className="icon-btn" onClick={()=>{const next=theme==="light"?"dark":"light";setTheme(next);localStorage.setItem("chat-theme",next)}} title="Toggle colour theme" aria-label="Toggle theme">{theme==="light"?<Moon size={18}/>:<Sun size={18}/>}</button>
-    <button className="icon-btn" onClick={enableNotifications} title="Notifications" aria-label="Notifications"><Bell size={18}/></button>
+    <button className="icon-btn" onClick={enableNotifications} disabled={pushBusy} aria-pressed={pushEnabled} title={pushEnabled?"Disable notifications on this device":"Enable notifications on this device"} aria-label={pushEnabled?"Disable notifications on this device":"Enable notifications on this device"}><Bell size={18} color={pushEnabled?"#16a34a":undefined}/></button>
     <button className="icon-btn" title="Settings" aria-label="Settings" onClick={()=>window.location.href="/settings"}><Settings size={18}/></button>
     <ChatAssistant launcherClassName="icon-btn ai-trigger"/>
-    <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={()=>authClient.signOut({fetchOptions:{onSuccess:()=>{window.location.href="/sign-in"}}})}><LogOut size={17}/></button>
+    <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={async()=>{try{await clearDeviceNotifications(me.id)}catch{}await authClient.signOut({fetchOptions:{onSuccess:()=>{window.location.href="/sign-in"}}})}}><LogOut size={17}/></button>
    </div>
   </header>
   <div className="dashboard-nav" role="navigation" aria-label="Main dashboard">
-   <button data-tab-icon="chat" className={dashboard==="chats"?"active":""} aria-current={dashboard==="chats"?"page":undefined} onClick={()=>openDashboard("chats")}><MessageCircle/><span>Chats</span></button>
+   <button data-tab-icon="chat" className={dashboard==="chats"?"active":""} aria-current={dashboard==="chats"?"page":undefined} onClick={()=>openDashboard("chats")}><MessageCircle/><span>Chats</span>{unreadTotal>0?<i className="nav-unread" aria-label={`${unreadTotal} unread messages`}>{unreadTotal>99?"99+":unreadTotal}</i>:null}</button>
    <button data-tab-icon="status" className={dashboard==="updates"?"active":""} aria-current={dashboard==="updates"?"page":undefined} onClick={()=>openDashboard("updates")}><CircleDot aria-hidden="true"/><span>Status</span></button>
    <button data-tab-icon="voice" className={dashboard==="calls"?"active":""} aria-current={dashboard==="calls"?"page":undefined} onClick={()=>openDashboard("calls")}><Phone/><span>Calls</span></button>
    <button data-tab-icon="contacts" className={dashboard==="contacts"?"active":""} aria-current={dashboard==="contacts"?"page":undefined} onClick={()=>openDashboard("contacts")}><Users/><span>Contacts</span></button>
    <button data-tab-icon="groups" className={dashboard==="communities"?"active":""} aria-current={dashboard==="communities"?"page":undefined} onClick={()=>openDashboard("communities")}><UsersRound/><span>Communities</span></button>
   </div>
-  <div className="dashboard-content">
+  <div className="dashboard-content">{notificationDashboard&&(active||activeGroup)?<button type="button" className="resume-thread" onClick={()=>setNotificationDashboard(false)}>← Return to conversation</button>:null}
    <div className="dashboard-title-row"><div><span className="eyebrow">YOUR INBOX</span><h2>{({chats:"Messages",updates:"Status",calls:"Calls",contacts:"People",communities:"Communities"} as const)[dashboard]}</h2></div>
     <div className="quick-add-wrap"><button className="quick-add" onClick={()=>setShowQuickAdd(v=>!v)} aria-label="Create new" title="Create new"><Plus size={20}/></button>
      {showQuickAdd?<div className="quick-add-menu">
@@ -338,8 +400,8 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   <footer className="dashboard-footer bibatech-credit"><span>Made with care by <strong>BibaTech</strong></span><span className="bibatech-tagline">Yope, you are stupid</span></footer>
  </aside>
  <section className="conversation">{active||activeGroup?<><header className="chat-head"><button className="mobile-back" type="button" onClick={closeConversation} aria-label="Back to conversations"><ArrowLeft size={21}/></button>{active?.image?<img className="avatar avatar-image" src={active.image} alt=""/>:<span className="avatar">{(active?.name||activeGroup?.name||"#").slice(0,1).toUpperCase()}</span>}<div className="chat-title"><b>{active?.name||activeGroup?.name}</b><small className={active&&(typing||presence.online)?"live-presence":undefined}>{active?(typing?"Typing…":presence.online?"Online":presence.lastSeen?"Last seen "+new Date(presence.lastSeen).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"Offline"):"Group conversation"}</small></div>{active?<div ref={setCallHeaderTarget} className="conversation-call-slot"/>:null}
- <button type="button" className="thread-action" aria-label="Search messages" aria-expanded={showMessageSearch} onClick={()=>{setShowMessageSearch(!showMessageSearch);if(showMessageSearch){setMessageSearch("");setMessageResults([])}}}><Search size={19}/></button>
+ <button type="button" className="thread-action" aria-label="Search messages" aria-expanded={showMessageSearch} onClick={toggleSearch}><Search size={19}/></button>
  <div className="thread-menu-wrap"><button type="button" className="thread-action" aria-label="Conversation options" aria-expanded={showSafety} onClick={()=>setShowSafety(!showSafety)}><Ellipsis size={22}/></button>{showSafety?<div className="thread-menu" onKeyDown={e=>{if(e.key==="Escape")setShowSafety(false)}}>{activeGroup?<button onClick={()=>{setShowSafety(false);void manageActiveGroup()}}>Manage members</button>:<><button onClick={()=>{setShowSafety(false);void safetyAction("report")}}>Report contact</button><button onClick={()=>{setShowSafety(false);void safetyAction("block")}}>Block contact</button></>}</div>:null}</div></header>
- {showMessageSearch?<form className="message-search" onSubmit={runMessageSearch}><input autoFocus aria-label="Search this conversation" placeholder="Search this conversation" value={messageSearch} onChange={e=>setMessageSearch(e.target.value)} minLength={2}/><button>Search</button><button type="button" onClick={()=>{setMessageSearch("");setMessageResults([])}}>Clear</button></form>:null}{messageResults.length?<div className="message-search-results">{messageResults.map(result=><button key={result.id} onClick={()=>setNotice("Message from "+new Date(result.createdAt).toLocaleString()+": "+result.body)}><b>{result.body}</b><small>{new Date(result.createdAt).toLocaleString()}</small></button>)}</div>:null}<div className="messages" ref={messageViewport} role="region" aria-label="Conversation messages" aria-busy={loadingThread}>{activeMessages.length>=80&&!historyComplete?<button type="button" className="history-more" onClick={loadHistory} disabled={loadingHistory}>{loadingHistory?"Loading…":"Load earlier messages"}</button>:null}{active?messages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="none" controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="none" controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.replyToId?<small className="reply-reference">Reply to #{m.replyToId}</small>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}{m.fromMe?<span className={"message-ticks "+(m.read?"seen":"")}>{m.read?"✓✓":"✓"}</span>:null}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button>{m.body.trim()?<button type="button" onClick={()=>void copyMessage(m.body)} aria-label="Copy message">Copy</button>:null}<button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>messageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>messageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>messageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>):groupMessages.map(m=><div key={m.id} className={"bubble "+(m.fromMe?"mine":"")}><small className="sender-label">{m.fromMe?"You":m.senderName}</small>{m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="none" controls/>:null}{m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="none" controls/>:null}{m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}</small>{m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button>{m.body.trim()?<button type="button" onClick={()=>void copyMessage(m.body)} aria-label="Copy message">Copy</button>:null}<button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>groupMessageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>groupMessageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>groupMessageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>)}{threadError&&activeMessages.length>0?<button type="button" className="history-more" onClick={()=>void refreshMessages()}>Couldn’t refresh messages. Try again.</button>:null}{!activeMessages.length?<div className="empty-center" role="status">{loadingThread?"Opening conversation…":threadError?<button className="history-more" type="button" onClick={()=>void refreshMessages()}>Couldn’t load messages. Try again.</button>:"Say hello to start the conversation."}</div>:null}{pending?.key===threadKey?<div className="bubble mine pending">{pending.body}<small>Sending…</small></div>:null}</div>
- <form className="composer" onSubmit={send}>{replyTo?<div className="reply-preview"><span>Replying to message #{replyTo.id}: {replyTo.body.slice(0,70)}</span><button type="button" onClick={()=>setReplyTo(null)}>×</button></div>:null}<label className="attach-button" title="Attach photo, video, audio or document"><Paperclip size={20}/><input aria-label="Attach a file" type="file" accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={handleAttachment} hidden/></label><button type="button" className={"voice-button "+(recording?"recording":"")} onClick={recording?stopVoiceNote:startVoiceNote} disabled={uploading} aria-label={recording?"Stop recording":"Record voice message"} title={recording?"Stop recording":"Record voice message"}>{recording?<span className="stop-recording"/>:<Mic size={20}/>}</button><div className="emoji-control" onKeyDown={e=>{if(e.key==="Escape"){setEmojiOpen(false);composerInput.current?.focus()}}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setEmojiOpen(false)}}><button type="button" className="emoji-trigger" aria-label="Add emoji" aria-expanded={emojiOpen} onClick={()=>setEmojiOpen(v=>!v)}><Smile size={20}/></button>{emojiOpen?<div className="emoji-popover" role="group" aria-label="Emoji picker"><strong>Quick emoji</strong><div>{PICKER_EMOJI.map(emoji=><button key={emoji} type="button" onClick={()=>insertEmoji(emoji)}>{emoji}</button>)}</div></div>:null}</div><input ref={composerInput} value={draft} onChange={e=>setDraft(e.target.value)} aria-label="Message" placeholder="Message" maxLength={4000}/><button disabled={!draft.trim()||uploading||!!pending} aria-label="Send message" title="Send message">{uploading?<span className="upload-pulse">…</span>:<Send size={19}/>}</button></form></>:<div className="welcome"><div className="welcome-orbit" aria-hidden="true"><i/><i/><i/><div className="welcome-icon"><MessageCircle size={35}/><span><Phone size={16}/></span></div></div><p className="welcome-kicker">CHAT73 FOR WEB</p><h1>Stay in <em>touch.</em></h1><p>Keep a conversation going or reach out to someone new.</p><div className="welcome-actions"><button className="welcome-cta" type="button" onClick={()=>openDashboard("contacts")}><Plus size={18}/> New chat</button><button type="button" className="welcome-secondary" data-action-icon="voice" onClick={()=>openDashboard("calls")}><Phone size={16}/> Calls</button></div></div>}{notice&&<button className="notice" onClick={()=>setNotice("")}>{notice} ×</button>}</section><CallPanel partnerId={active?.id} partnerName={active?.name} partnerOnline={presence.online} headerTarget={callHeaderTarget} actionsRef={callActions} events={events}/>{statusComposer?<StatusComposer initialMode={statusComposer} onClose={()=>setStatusComposer(null)} upload={uploadToCloud} onPosted={onStatusPosted}/>:null}{viewingStatus?<div className="status-viewer" role="dialog" aria-modal="true" aria-label="Status update"><button className="status-close" onClick={()=>setViewingStatus(null)} aria-label="Close status">×</button><div className="status-viewer-head">{viewingStatus.name} · {new Date(viewingStatus.createdAt).toLocaleString()}</div>{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="image"||viewingStatus.mediaType?.startsWith("image/"))?<StatusMediaPlayer key={viewingStatus.id} url={viewingStatus.mediaUrl} kind="image"/>:null}{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="video"||viewingStatus.mediaType?.startsWith("video/"))?<StatusMediaPlayer key={viewingStatus.id} url={viewingStatus.mediaUrl} kind="video"/>:null}{viewingStatus.text&&!viewingStatus.mediaUrl?<p>{viewingStatus.text}</p>:null}</div>:null}</main>
+ {showMessageSearch?<form className="message-search" onSubmit={runMessageSearch}><input autoFocus aria-label="Search this conversation" placeholder="Search this conversation" value={messageSearch} onChange={e=>{searchSequence.current++;setMessageSearch(e.target.value);setMessageResults([]);setSearchBusy(false);setSearchPerformed(false)}} minLength={2}/><button disabled={searchBusy}>{searchBusy?"Searching…":"Search"}</button><button type="button" onClick={clearSearch}>Clear</button></form>:null}{showMessageSearch&&searchPerformed&&!messageResults.length?<p role="status" className="empty">No matching messages.</p>:null}{showMessageSearch&&messageResults.length?<div className="message-search-results">{messageResults.map(result=><button key={result.id} onClick={()=>setNotice("Message from "+new Date(result.createdAt).toLocaleString()+": "+result.body)}><b>{result.body}</b><small>{new Date(result.createdAt).toLocaleString()}</small></button>)}</div>:null}<div className="messages" ref={messageViewport} role="region" aria-label="Conversation messages" aria-busy={loadingThread}>{activeMessages.length>=80&&!historyComplete?<button type="button" className="history-more" onClick={loadHistory} disabled={loadingHistory}>{loadingHistory?"Loading…":"Load earlier messages"}</button>:null}{active?messages.map(m=><div key={m.id} data-message-id={m.id} className={"bubble "+(m.fromMe?"mine":"")}>{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="none" controls/>:null}{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="none" controls/>:null}{!m.deleted&&m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{!m.deleted&&m.replyToId?<small className="reply-reference">Reply to #{m.replyToId}</small>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}{m.fromMe?<span className={"message-ticks "+(m.read?"seen":"")} aria-label={m.read?"Read":"Sent"} title={m.read?"Read":"Accepted by server"}>{m.read?"✓✓":"✓"}</span>:null}</small>{!m.deleted&&m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button>{m.body.trim()?<button type="button" onClick={()=>void copyMessage(m.body)} aria-label="Copy message">Copy</button>:null}<button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>messageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>messageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>messageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>):groupMessages.map(m=><div key={m.id} data-message-id={m.id} className={"bubble "+(m.fromMe?"mine":"")}><small className="sender-label">{m.fromMe?"You":m.senderName}</small>{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("image/")?<img className="chat-media" src={m.attachmentUrl} loading="lazy" decoding="async" alt={m.attachmentName||"Shared image"}/>:null}{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("video/")?<video className="chat-media" src={m.attachmentUrl} preload="none" controls/>:null}{!m.deleted&&m.attachmentUrl&&m.attachmentType?.startsWith("audio/")?<audio className="chat-audio" src={m.attachmentUrl} preload="none" controls/>:null}{!m.deleted&&m.attachmentUrl&&!m.attachmentType?.startsWith("image/")&&!m.attachmentType?.startsWith("video/")&&!m.attachmentType?.startsWith("audio/")?<a className="file-link" href={m.attachmentUrl} target="_blank" rel="noreferrer" download>{m.attachmentName||"Download file"}</a>:null}{m.body}{m.edited&&!m.deleted?<em className="edited-tag"> edited</em>:null}<small>{shortTime(m.createdAt)}</small>{!m.deleted&&m.reactions?.length?<div className="reaction-row">{m.reactions.map((r,i)=><span key={i}>{r.emoji}</span>)}</div>:null}{!m.deleted?<div className="message-tools"><button type="button" onClick={()=>startReply(m)}>Reply</button>{m.body.trim()?<button type="button" onClick={()=>void copyMessage(m.body)} aria-label="Copy message">Copy</button>:null}<button type="button" onClick={()=>forward(m)}>Forward</button><button type="button" onClick={()=>messageAction(m,"like")} aria-label="React with heart">♥</button>{m.fromMe?<><button type="button" onClick={()=>messageAction(m,"edit")}>Edit</button><button type="button" onClick={()=>messageAction(m,"delete")}>Delete</button></>:null}</div>:null}</div>)}{threadError&&activeMessages.length>0?<button type="button" className="history-more" onClick={()=>void refreshMessages()}>Couldn’t refresh messages. Try again.</button>:null}{!activeMessages.length?<div className="empty-center" role="status">{loadingThread?"Opening conversation…":threadError?<button className="history-more" type="button" onClick={()=>void refreshMessages()}>Couldn’t load messages. Try again.</button>:"Say hello to start the conversation."}</div>:null}{pending?.key===threadKey?<div className="bubble mine pending">{pending.body}<small>Sending…</small></div>:null}</div>
+ <form className="composer" onSubmit={send}>{replyTo?<div className="reply-preview"><span>Replying to message #{replyTo.id}: {replyTo.body.slice(0,70)}</span><button type="button" onClick={()=>setReplyTo(null)}>×</button></div>:null}<label className="attach-button" title="Attach photo, video, audio or document"><Paperclip size={20}/><input aria-label="Attach a file" type="file" accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={handleAttachment} hidden/></label><VoiceNoteComposer key={threadKey} scopeKey={threadKey} disabled={uploading||!!pending} onSend={sendRecordedVoice}/><div className="emoji-control" onKeyDown={e=>{if(e.key==="Escape"){setEmojiOpen(false);composerInput.current?.focus()}}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setEmojiOpen(false)}}><button type="button" className="emoji-trigger" aria-label="Add emoji" aria-expanded={emojiOpen} onClick={()=>setEmojiOpen(v=>!v)}><Smile size={20}/></button>{emojiOpen?<div className="emoji-popover" role="group" aria-label="Emoji picker"><strong>Quick emoji</strong><div>{PICKER_EMOJI.map(emoji=><button key={emoji} type="button" onClick={()=>insertEmoji(emoji)}>{emoji}</button>)}</div></div>:null}</div><input ref={composerInput} value={draft} onChange={e=>setDraft(e.target.value)} aria-label="Message" placeholder="Message" maxLength={4000}/><button disabled={!draft.trim()||uploading||!!pending} aria-label="Send message" title="Send message">{uploading?<span className="upload-pulse">…</span>:<Send size={19}/>}</button></form></>:<div className="welcome"><div className="welcome-orbit" aria-hidden="true"><i/><i/><i/><div className="welcome-icon"><MessageCircle size={35}/><span><Phone size={16}/></span></div></div><p className="welcome-kicker">CHAT73 FOR WEB</p><h1>Stay in <em>touch.</em></h1><p>Keep a conversation going or reach out to someone new.</p><div className="welcome-actions"><button className="welcome-cta" type="button" onClick={()=>openDashboard("contacts")}><Plus size={18}/> New chat</button><button type="button" className="welcome-secondary" data-action-icon="voice" onClick={()=>openDashboard("calls")}><Phone size={16}/> Calls</button></div></div>}{notice&&<button className="notice" onClick={()=>setNotice("")}>{notice} ×</button>}</section><CallPanel partnerId={active?.id} partnerName={active?.name} partnerOnline={presence.online} headerTarget={callHeaderTarget} actionsRef={callActions} events={events}/>{statusComposer?<StatusComposer initialMode={statusComposer} onClose={()=>setStatusComposer(null)} upload={uploadToCloud} onPosted={onStatusPosted}/>:null}{viewingStatus?<div className="status-viewer" role="dialog" aria-modal="true" aria-label="Status update"><button className="status-close" onClick={()=>setViewingStatus(null)} aria-label="Close status">×</button><div className="status-viewer-head">{viewingStatus.name} · {new Date(viewingStatus.createdAt).toLocaleString()}</div>{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="image"||viewingStatus.mediaType?.startsWith("image/"))?<StatusMediaPlayer key={viewingStatus.id} url={viewingStatus.mediaUrl} kind="image"/>:null}{viewingStatus.mediaUrl&&(viewingStatus.mediaType==="video"||viewingStatus.mediaType?.startsWith("video/"))?<StatusMediaPlayer key={viewingStatus.id} url={viewingStatus.mediaUrl} kind="video"/>:null}{viewingStatus.text&&!viewingStatus.mediaUrl?<p>{viewingStatus.text}</p>:null}</div>:null}</main>
 }
