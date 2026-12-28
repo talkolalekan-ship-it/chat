@@ -408,3 +408,13 @@
 @media(max-width:720px){.chat-workspace .conversation{background-attachment:scroll}.chat-workspace .dashboard-nav{box-shadow:0 -8px 24px #133e2518}}
 
 .chat-workspace .sticker-control{position:relative;flex:none;display:flex;align-items:center}.chat-workspace .sticker-trigger{display:grid;place-items:center;padding:0;width:35px;height:39px;border:0;border-radius:10px;background:transparent;color:var(--green);cursor:pointer}.chat-workspace .sticker-trigger:hover{background:var(--tint)}.chat-workspace .sticker-popover{position:absolute;bottom:calc(100% + 10px);left:-100px;width:min(320px,calc(100vw - 24px));max-width:90vw;z-index:45;color:var(--ink);--card:var(--surface)}.chat-workspace .sticker-popover section{background:var(--surface)}@media(max-width:420px){.chat-workspace .sticker-trigger{width:28px}.chat-workspace .sticker-popover{left:-100px;width:min(310px,calc(100vw - 20px))}.chat-workspace .composer{gap:4px}.chat-workspace .composer input{min-width:0}}
+
+/* Country-aware phone fields, using the native accessible selector. */
+.phone-number-field{min-width:0;margin:0;padding:0;border:0;display:grid;gap:.45rem;width:100%}
+.phone-number-field legend{font-size:.9rem;font-weight:700;margin-bottom:.4rem}
+.phone-number-field label{display:block;min-width:0;font-size:.8rem;font-weight:600}
+.phone-number-field input,.phone-number-field select{width:100%;min-width:0;box-sizing:border-box;font:inherit;color:inherit;background:transparent;border:1px solid #98b7a5;border-radius:11px;padding:11px}
+.phone-number-field .phone-local{display:flex;align-items:center;gap:8px;border:1px solid #98b7a5;border-radius:11px;padding-left:12px}
+.phone-local span{font-weight:750;white-space:nowrap}.phone-number-field .phone-local input{border:0;flex:1}
+.contact-add{align-items:flex-end!important}.contact-add .phone-number-field{flex:1}.phone-country-search input{font-size:.84rem}
+.auth-recovery summary{font-size:.85rem;cursor:pointer}.auth-recovery button{margin-top:10px;width:100%}
