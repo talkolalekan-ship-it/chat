@@ -107,8 +107,8 @@ async function listDirectMessages(me:string,partnerId:string,beforeId?:number,ch
   const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
   return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number) {
-  const me=await currentUser(); const body=bodyInput.trim();
+export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number,accountId?:string) {
+  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
   if(!body || body.length>4000 || partnerId===me) return {ok:false,error:"Check your message and try again."};
   const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
   if(!recipient) return {ok:false,error:"That account was not found."};
@@ -162,8 +162,8 @@ async function listGroupMessages(me:string,groupId:number,beforeId?:number,chang
   const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
   return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number) {
-  const me=await currentUser(); const body=bodyInput.trim();
+export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number,accountId?:string) {
+  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
   if(!body || body.length>4000) return {ok:false,error:"Check your message and try again."};
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
@@ -248,8 +248,9 @@ export async function toggleReaction(messageId:number, emoji:string) {
   return {ok:true};
 }
 
-export async function sendAttachment(input:{recipientId?:string;groupId?:number;url:string;mimeType:string;name:string;size:number;caption?:string}) {
+export async function sendAttachment(input:{recipientId?:string;groupId?:number;url:string;mimeType:string;name:string;size:number;caption?:string;accountId?:string}) {
   const me=await currentUser();
+  if(input.accountId!==undefined&&input.accountId!==me)return {ok:false,error:"Sign in again before sending this file."};
   const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
   let parsed:URL;
   try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
