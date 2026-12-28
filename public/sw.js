@@ -1,32 +1,52 @@
-/* Chat Web Push service worker */
-self.addEventListener("install", event => { self.skipWaiting(); });
-self.addEventListener("activate", event => { event.waitUntil(self.clients.claim()); });
-self.addEventListener("push", event => {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch {}
-  const title = typeof data.title === "string" ? data.title.slice(0, 80) : "Chat";
-  const options = {
-    body: typeof data.body === "string" ? data.body.slice(0, 180) : "You have a new notification.",
-    icon: "/icon.svg",
-    badge: "/icon.svg",
-    tag: typeof data.tag === "string" ? data.tag.slice(0, 100) : "chat-notification",
-    renotify: false,
-    data: { url: typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/", kind: data.kind || "message" }
-  };
-  event.waitUntil(self.registration.showNotification(title, options));
+/* Chat73 service worker: one notification owner across all browser tabs. */
+const OFFLINE_CACHE="chat73-offline-v1";
+const OFFLINE_URL="/offline.html";
+self.addEventListener("install", event => {
+  event.waitUntil((async()=>{try{const cache=await caches.open(OFFLINE_CACHE);await cache.add(new Request(OFFLINE_URL,{cache:"reload",credentials:"omit"}))}catch{}await self.skipWaiting()})());
 });
-self.addEventListener("notificationclick", event => {
+self.addEventListener("activate", event => {
+  event.waitUntil((async()=>{try{for(const key of await caches.keys())if(key.startsWith("chat73-offline-")&&key!==OFFLINE_CACHE)await caches.delete(key)}catch{}await self.clients.claim()})());
+});
+self.addEventListener("fetch", event => {
+  const request=event.request;
+  if(request.method!=="GET"||request.mode!=="navigate"||new URL(request.url).origin!==self.location.origin)return;
+  event.respondWith(fetch(request).catch(async()=>{
+    try{const fallback=await caches.match(OFFLINE_URL);if(fallback)return fallback}catch{}
+    return new Response("You are offline. Reconnect to use Chat73.",{status:503,headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"}});
+  }));
+});
+// Never expose names, snippets, contact IDs or arbitrarily supplied URLs on the lock screen.
+function notificationDetails(data){
+  const tag=typeof data.tag==="string"?data.tag.slice(0,100):"chat-notification";
+  const missed=tag.startsWith("chat-missed-call-");
+  const call=data.kind==="call"||missed||tag.startsWith("chat-call-");
+  const group=data.kind==="group"||tag.startsWith("chat-group-");
+  return {title:missed?"Missed call":call?"Incoming call":group?"New group message":"New message",
+    body:missed?"Open Chat73 to view your call history.":call?"Open Chat73 to respond.":"Open Chat73 to view your messages.",
+    route:call?"/?notifications=calls":"/?notifications=chats",tag};
+}
+self.addEventListener("push", event => {
+  let data={};try{data=event.data?.json()||{}}catch{}
+  const details=notificationDetails(data);
+  const options={body:details.body,icon:"/pwa-icon-192.png",badge:"/pwa-icon-192.png",
+    tag:details.tag,renotify:false,data:{route:details.route}};
+  event.waitUntil(self.registration.showNotification(details.title,options));
+});
+self.addEventListener("notificationclick", event=>{
   event.notification.close();
-  const target = new URL(event.notification.data?.url || "/", self.location.origin).href;
-  event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    for (const client of windows) {
-      if (client.url.startsWith(self.location.origin) && "focus" in client) {
-        await client.focus();
-        if ("navigate" in client) await client.navigate(target);
-        return;
-      }
+  const route=event.notification.data?.route==="/?notifications=calls"?"/?notifications=calls":"/?notifications=chats";
+  const target=new URL(route,self.location.origin).href;
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const eligible=windows.filter(client=>new URL(client.url).origin===self.location.origin&&"focus" in client);
+    const existing=eligible.find(client=>client.focused)||eligible.find(client=>client.visibilityState==="visible")||eligible[0];
+    if(existing){
+      await existing.focus();
+      // Keep unsent drafts and active calls intact in an existing dashboard.
+      if(new URL(existing.url).pathname==="/")existing.postMessage({type:"chat73-notification-route",route});
+      else if(!["/sign-in","/sign-up","/forgot-password","/reset-password"].includes(new URL(existing.url).pathname)&&"navigate" in existing)await existing.navigate(target);
+      return;
     }
-    if (self.clients.openWindow) await self.clients.openWindow(target);
+    if(self.clients.openWindow)await self.clients.openWindow(target);
   })());
 });
