@@ -527,7 +527,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
       track.addEventListener("ended", () => { if (current.current === call) void stopSharing(call); }, { once: true });
       // A capture can end while replaceTrack is still awaiting.
       call.sharingPending = false;
-      if (track.readyState === "ended") void stopSharing(call);
+      if (String(track.readyState) === "ended") void stopSharing(call);
     } catch {
       if (current.current === call) {
         if (replaced) finish(call, "ended", "Screen sharing stopped unexpectedly. Start a new call.");
