@@ -143,3 +143,5 @@ export const chatAssistantQuota = pgTable("chat_assistant_quota", {
   dayUtc: date("day_utc").notNull(),
   used: integer("used").notNull(),
 }, (table) => [primaryKey({ columns: [table.scopeKey, table.dayUtc] })]);
+
+export const contactProfilePrivacy=pgTable("contact_profile_privacy",{userId:text("userId").primaryKey().references(()=>user.id,{onDelete:"cascade"}),sharePhone:boolean("sharePhone").notNull().default(false)});

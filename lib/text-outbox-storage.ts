@@ -12,8 +12,8 @@ export const browserOutboxStore:OutboxStore={
  load:(accountId)=>run("readonly",(tx,done)=>{const pref=tx.objectStore(PREFS).get(accountId);pref.onsuccess=()=>{if(!pref.result?.enabled){done({enabled:false,items:[]});return}const all=tx.objectStore(ITEMS).index("account").getAll(accountId);all.onsuccess=()=>done({enabled:true,items:all.result})}}),
  enable:(accountId,items)=>run<void>("readwrite",(tx,done)=>{tx.objectStore(PREFS).put({accountId,enabled:true});for(const item of items)if(item.accountId===accountId)tx.objectStore(ITEMS).put(item);done(undefined)}),
  disable:(accountId)=>run<void>("readwrite",(tx,done)=>{tx.objectStore(PREFS).delete(accountId);const cursor=tx.objectStore(ITEMS).index("account").openCursor(accountId);cursor.onsuccess=()=>{const at=cursor.result;if(at){at.delete();at.continue()}else done(undefined)}}),
- put:(item)=>run<void>("readwrite",(tx,done)=>{const get=tx.objectStore(PREFS).get(item.accountId);get.onsuccess=()=>{if(get.result?.enabled)tx.objectStore(ITEMS).put(item);done(undefined)}}),
- remove:(accountId,intentId)=>run<void>("readwrite",(tx,done)=>{tx.objectStore(ITEMS).delete([accountId,intentId]);done(undefined)})
+ put:(item)=>run<boolean>("readwrite",(tx,done)=>{const get=tx.objectStore(PREFS).get(item.accountId);get.onsuccess=()=>{if(!get.result?.enabled){done(false);return}tx.objectStore(ITEMS).add(item);done(true)}}),
+ edit:(accountId,intentId,change)=>run<TextIntent|null>("readwrite",(tx,done)=>{const pref=tx.objectStore(PREFS).get(accountId);pref.onsuccess=()=>{if(!pref.result?.enabled){done(null);return}const items=tx.objectStore(ITEMS);const key=[accountId,intentId];const get=items.get(key);get.onsuccess=()=>{if(!get.result){done(null);return}const next=change(get.result);if(next===undefined){done(get.result);return}if(next===null){items.delete(key);done(null);return}items.put(next);done(next)}}})
 };
 
 export async function clearStoredOutbox(accountId:string){try{await browserOutboxStore.disable(accountId)}catch{/* Storage may be unavailable; signout must proceed. */}}

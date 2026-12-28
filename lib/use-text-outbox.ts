@@ -12,9 +12,9 @@ export function useTextOutbox(accountId:string,send:(item:TextIntent)=>Promise<S
   const scope=accountId;
   const controller=new TextOutbox({accountId:scope,store:browserOutboxStore,online:navigator.onLine,send:item=>{if(callback.current.accountId!==scope)throw Error("Account changed");return callback.current.send(item)},onConfirmed:(item,saved)=>{if(callback.current.accountId===scope)callback.current.onConfirmed(item,saved)},publish:value=>setSnap({accountId:scope,value})});
   ref.current=controller;setSnap({accountId:scope,value:{...initial,online:navigator.onLine}});void controller.initialize();
-  const online=()=>controller.setOnline(navigator.onLine);window.addEventListener("online",online);window.addEventListener("offline",online);
-  return()=>{window.removeEventListener("online",online);window.removeEventListener("offline",online);controller.dispose();if(ref.current===controller)ref.current=null}
+  const online=()=>controller.setOnline(navigator.onLine);window.addEventListener("online",online);window.addEventListener("offline",online);const focus=()=>{if(document.visibilityState==="visible")void controller.refresh()};window.addEventListener("focus",focus);document.addEventListener("visibilitychange",focus);
+  return()=>{window.removeEventListener("online",online);window.removeEventListener("offline",online);window.removeEventListener("focus",focus);document.removeEventListener("visibilitychange",focus);controller.dispose();if(ref.current===controller)ref.current=null}
  },[accountId]);
  const value=snap.accountId===accountId?snap.value:initial;
- return {...value,enqueue:useCallback((input:EnqueueText)=>ref.current?.enqueue(input)??false,[accountId]),retry:useCallback((id:string)=>ref.current?.retry(id),[accountId]),cancel:useCallback((id:string)=>ref.current?.cancel(id)??false,[accountId]),setDurable:useCallback((enabled:boolean)=>ref.current?.setDurable(enabled),[accountId]),clearForSignOut:useCallback(async()=>{await ref.current?.clearForSignOut()},[accountId])}
+ return {...value,enqueue:useCallback((input:EnqueueText)=>ref.current?.enqueue(input)??false,[accountId]),retry:useCallback((id:string)=>ref.current?.retry(id),[accountId]),cancel:useCallback((id:string)=>ref.current?.cancel(id)??Promise.resolve(false),[accountId]),setDurable:useCallback((enabled:boolean)=>ref.current?.setDurable(enabled),[accountId]),clearForSignOut:useCallback(async()=>{await ref.current?.clearForSignOut()},[accountId])}
 }

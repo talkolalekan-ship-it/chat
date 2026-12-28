@@ -29,7 +29,7 @@ function knownPeople(me:string){
 }
 function matchName(q:string){
  const digits=q.replace(/\D/g,"");
- if(/^\+?[\d\s().-]+$/.test(q)&&digits.length>=10&&digits.length<=15)return eq(user.phoneNumber,"+"+digits);
+ if(/^\+?[\d\s().-]+$/.test(q)&&digits.length>=7&&digits.length<=15)return eq(user.phoneNumber,"+"+digits);
  return ilike(user.name,`%${q.replace(/[\\%_]/g,"\\$&")}%`);
 }
 export async function pickerPeople(expected:string,mode:PickMode,query:string,groupId?:number,action:MemberAction="add"){

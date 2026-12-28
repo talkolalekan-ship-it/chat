@@ -1,4 +1,5 @@
 "use server";
+import { normalizePhone } from "@/lib/phone";
 import { createHmac } from "node:crypto";
 import { textIntent, commitTextIntent } from "@/lib/text-intent";
 import { deletedPlaceholder, validMessageIds } from "@/lib/message-reliability";
@@ -152,9 +153,9 @@ export async function sendMessage(partnerId:string,bodyInput:string,replyToId?:n
  return sendText(me,{recipientId:partnerId,groupId:null},bodyInput,replyToId,clientIntentId);
 }
 export async function addContact(phoneInput:string) {
-  const me=await currentUser(); const raw=phoneInput.trim(); const digits=raw.replace(/\D/g,"");
-  if(!raw.startsWith("+")||digits.length<10||digits.length>15)return {ok:false,error:"Enter the full international phone number, starting with + and country code."};
-  const [target]=await db.select({id:user.id}).from(user).where(eq(user.phoneNumber,"+"+digits)).limit(1);
+  const me=await currentUser(); const raw=typeof phoneInput==="string"?phoneInput.trim():""; const phone=raw.startsWith("+")?normalizePhone(raw,undefined,true):"";
+  if(!phone)return {ok:false,error:"Choose a country and enter a valid full phone number."};
+  const [target]=await db.select({id:user.id}).from(user).where(eq(user.phoneNumber,phone)).limit(1);
   if(!target || target.id===me || await directBlocked(me,target.id)) return {ok:false,error:"No matching Chat account found."};
   await db.insert(contacts).values({userId:me,contactUserId:target.id}).onConflictDoNothing();
   return {ok:true};
@@ -333,7 +334,7 @@ export async function searchUsers(queryInput:string) {
   const query=typeof queryInput==="string"?queryInput.trim().slice(0,80):"";
   if(query.length<2)return [];
   const digits=query.replace(/\D/g,"");
-  const exactPhone=/^\+?[\d\s().-]+$/.test(query)&&digits.length>=10&&digits.length<=15;
+  const exactPhone=/^\+?[\d\s().-]+$/.test(query)&&digits.length>=7&&digits.length<=15;
   const literalName=query.replace(/[\\%_]/g,"\\$&");
   const match=exactPhone?eq(user.phoneNumber,"+"+digits):ilike(user.name,`%${literalName}%`);
   return db.select({id:user.id,name:user.name,image:user.image})
