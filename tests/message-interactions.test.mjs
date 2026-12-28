@@ -1,0 +1,4 @@
+import test from "node:test";import assert from "node:assert/strict";import {audioClock,isVoiceFilename,shouldCancelHold} from "../lib/message-interactions.ts";
+test("long press cancels on intentional scroll, not small motion",()=>{assert(!shouldCancelHold({x:0,y:0},{x:4,y:6}));assert(shouldCancelHold({x:0,y:0},{x:0,y:20}));assert(shouldCancelHold({x:0,y:0},{x:12,y:0}))});
+test("hide generated voice filenames without discarding a real caption",()=>{for(const ext of ["webm","m4a","ogg","mp3"])assert(isVoiceFilename("voice-note."+ext,"voice-note."+ext));assert(!isVoiceFilename("listen to this","voice-note.webm"));assert(!isVoiceFilename("Music.mp3","Music.mp3"));assert(!isVoiceFilename("voice-note.webm","different.wav"))});
+test("audio clock uses real minutes and safe unknown duration",()=>{assert.equal(audioClock(125.9),"2:05");assert.equal(audioClock(0),"0:00");assert.equal(audioClock(Infinity),"0:00");assert.equal(audioClock(-10),"0:00")});
