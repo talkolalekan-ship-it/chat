@@ -1,4 +1,4 @@
-import { boolean, date, index, integer, pgTable, primaryKey, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, pgTable, primaryKey, serial, text, timestamp, unique, uuid, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(), name: text("name").notNull(),
@@ -47,9 +47,10 @@ export const messages = pgTable("messages", {
   senderId: text("senderId").notNull().references(() => user.id, { onDelete: "cascade" }),
   recipientId: text("recipientId").references(() => user.id, { onDelete: "cascade" }),
   groupId: integer("groupId").references(() => chatGroups.id, { onDelete: "cascade" }),
+  clientIntentId: uuid("clientIntentId"), clientIntentHash: text("clientIntentHash"),
   body: text("body").notNull(), attachmentUrl: text("attachmentUrl"), attachmentType: text("attachmentType"), attachmentName: text("attachmentName"), attachmentSize: integer("attachmentSize"), readAt: timestamp("readAt"), editedAt: timestamp("editedAt"), deletedAt: timestamp("deletedAt"), replyToId: integer("replyToId"), forwardedFromId: integer("forwardedFromId"),
   createdAt: timestamp("createdAt").notNull().defaultNow()
-}, (t) => [index("messages_direct_idx").on(t.senderId, t.recipientId, t.createdAt), index("messages_group_idx").on(t.groupId, t.createdAt)]);
+}, (t) => [index("messages_direct_idx").on(t.senderId, t.recipientId, t.createdAt), index("messages_group_idx").on(t.groupId, t.createdAt), uniqueIndex("messages_sender_intent_unique").on(t.senderId,t.clientIntentId)]);
 export const messageReactions = pgTable("message_reactions", {
   id: serial("id").primaryKey(), messageId: integer("messageId").notNull().references(() => messages.id, { onDelete: "cascade" }),
   userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
