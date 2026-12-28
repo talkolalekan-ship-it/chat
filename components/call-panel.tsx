@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, MonitorUp, X } from "lucide-react";
 import { acknowledgeIncomingCall, getIncomingCalls, getCallSignals, getCallIceServers, sendCallSignal, startCall, updateCallStatus } from "@/app/actions/chat";
 import { CALL_RING_TIMEOUT_MS } from "@/lib/call-settings";
 import { canTransition, connectionAction, connectedTime } from "@/lib/call-media.mjs";
@@ -27,6 +27,8 @@ type CurrentCall = {
   establishedAt?: number;
   switchingCamera?: boolean;
   facing?: "user" | "environment";
+  share?: { stream: MediaStream; sender: RTCRtpSender; camera: MediaStreamTrack };
+  sharingPending?: boolean;
 };
 export type CallPanelHandle = { start: (partner: Person, kind: Kind) => void };
 type Props = {
@@ -56,6 +58,11 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [sharePreview, setSharePreview] = useState<MediaStream | null>(null);
+  const [shareSupported, setShareSupported] = useState(false);
+  useEffect(() => setShareSupported(Boolean(navigator.mediaDevices?.getDisplayMedia)), []);
   const [cameraSwitching, setCameraSwitching] = useState(false);
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [local, setLocal] = useState<MediaStream | null>(null);
@@ -90,6 +97,8 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     current.current = null;
     clearTimeout(call.timer);
     clearTimeout(call.connectionTimer);
+    call.share?.stream.getTracks().forEach(track => track.stop());
+    call.share = undefined;
     call.pc?.close();
     call.local?.getTracks().forEach(track => track.stop());
     if (!mounted.current) return;
@@ -98,6 +107,9 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     setRemote(null);
     setMuted(false);
     setCameraOff(false);
+    setSharing(false);
+    setSharingBusy(false);
+    setSharePreview(null);
     setCameraSwitching(false);
     setPlaybackBlocked(false);
     setConnectedAt(null);
@@ -283,8 +295,8 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
   }, [dismissIncoming, incoming, view]);
 
   useEffect(() => {
-    if (localVideo.current) localVideo.current.srcObject = local;
-  }, [local]);
+    if (localVideo.current) localVideo.current.srcObject = sharePreview || local;
+  }, [local, sharePreview]);
   useEffect(() => {
     const element = remoteVideo.current || remoteAudio.current;
     if (!element || !remote) return;
@@ -430,7 +442,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     setMuted(!muted);
   }
   function toggleCamera() {
-    if (!current.current?.local) return;
+    if (!current.current?.local || current.current.share || current.current.sharingPending) return;
     current.current.local.getVideoTracks().forEach(track => { track.enabled = cameraOff; });
     setCameraOff(!cameraOff);
   }
@@ -439,7 +451,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     const call = current.current;
     const previous = call?.local?.getVideoTracks()[0];
     const sender = call?.pc?.getSenders().find(item => item.track === previous);
-    if (!call || !previous || !sender || call.switchingCamera || cameraOff) return;
+    if (!call || !previous || !sender || call.switchingCamera || call.share || call.sharingPending || cameraOff) return;
     call.switchingCamera = true;
     setCameraSwitching(true);
     let nextStream: MediaStream | undefined;
@@ -465,6 +477,71 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     }
   }
 
+  async function stopSharing(call: CurrentCall) {
+    const share = call.share;
+    if (!share || call.sharingPending) return;
+    // Stop sending the screen immediately even if a camera restoration fails.
+    call.sharingPending = true;
+    setSharingBusy(true);
+    share.stream.getTracks().forEach(track => track.stop());
+    try {
+      await share.sender.replaceTrack(share.camera);
+      if (current.current === call) setError("");
+    } catch {
+      if (current.current === call) {
+        finish(call, "ended", "Screen sharing stopped, but your camera could not be restored. Start a new call.");
+      }
+    } finally {
+      call.share = undefined;
+      call.sharingPending = false;
+      if (current.current === call) {
+        setSharePreview(null);
+        setSharing(false);
+        setSharingBusy(false);
+      }
+    }
+  }
+
+  async function startSharing() {
+    const call = current.current;
+    const camera = call?.local?.getVideoTracks()[0];
+    const sender = call?.pc?.getSenders().find(item => item.track === camera);
+    if (!call || call.phase !== "active" || !camera || !sender || call.sharingPending || call.share || call.switchingCamera || !navigator.mediaDevices?.getDisplayMedia) return;
+    call.sharingPending = true;
+    setSharingBusy(true);
+    let capture: MediaStream | undefined;
+    let replaced = false;
+    try {
+      // The browser's explicit screen/window/tab picker runs only on user click.
+      capture = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const track = capture.getVideoTracks()[0];
+      if (!track || track.readyState === "ended" || current.current !== call) return;
+      await sender.replaceTrack(track);
+      replaced = true;
+      if (current.current !== call) return;
+      call.share = { stream: capture, sender, camera };
+      capture = undefined;
+      setSharing(true);
+      setSharePreview(call.share.stream);
+      setError("");
+      track.addEventListener("ended", () => { if (current.current === call) void stopSharing(call); }, { once: true });
+      // A capture can end while replaceTrack is still awaiting.
+      call.sharingPending = false;
+      if (track.readyState === "ended") void stopSharing(call);
+    } catch {
+      if (current.current === call) {
+        if (replaced) finish(call, "ended", "Screen sharing stopped unexpectedly. Start a new call.");
+        else setError("Screen sharing was cancelled or is unavailable. Your camera remains selected.");
+      }
+    } finally {
+      capture?.getTracks().forEach(track => track.stop());
+      if (!call.share || !call.sharingPending) {
+        call.sharingPending = false;
+        if (current.current === call) setSharingBusy(false);
+      }
+    }
+  }
+
   useImperativeHandle(actionsRef, () => ({ start: (partner, kind) => { void callPerson(partner, kind); } }));
 
   return <>
@@ -475,35 +552,39 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
       </div>,
       headerTarget
     ) : null}
-    {incoming && !view ? <div className="call-overlay">
-      <div className="call-card" role="alertdialog" aria-modal="true" aria-labelledby="incoming-call-title" aria-describedby="incoming-call-name">
+    {incoming && !view ? createPortal(<div className={styles.fullCall}>
+      <div className={styles.callScreen} role="alertdialog" aria-modal="true" aria-labelledby="incoming-call-title" aria-describedby="incoming-call-name">
         <div className="call-orb">{incoming.kind === "video" ? <Video size={32} aria-hidden /> : <Phone size={30} aria-hidden />}</div>
         <h2 id="incoming-call-title">Incoming {incoming.kind === "video" ? "video" : "voice"} call</h2>
         <p id="incoming-call-name">{incoming.callerName} is calling you.</p>
-        <div className="call-actions">
+        <div className={styles.fullActions}>
           <button type="button" onClick={() => decline(incoming)} className="reject-call"><PhoneOff size={17} aria-hidden /> Decline</button>
           <button type="button" onClick={() => void accept(incoming)} className="accept-call"><Phone size={17} aria-hidden /> Answer</button>
         </div>
       </div>
-    </div> : null}
-    {view ? <div className="call-overlay">
-      <div className="call-card call-active" role="dialog" aria-modal="true" aria-labelledby="current-call-title">
-        <h2 id="current-call-title">{view.name}</h2>
+    </div>, document.body) : null}
+    {view ? createPortal(<div className={styles.fullCall}>
+      <div className={styles.callScreen} role="dialog" aria-modal="true" aria-labelledby="current-call-title">
+        <div className={styles.callHeading}><h2 id="current-call-title">{view.name}</h2>
         <p aria-live="polite">{view.kind === "video" ? "Video" : "Voice"} call · {view.phase === "preparing" ? "Checking permissions…" : view.phase === "calling" ? "Calling…" : view.phase === "ringing" ? "Ringing…" : view.phase === "connecting" ? "Connecting…" : view.phase === "reconnecting" ? "Reconnecting…" : "Connected"}</p>
         {(view.phase === "active" || view.phase === "reconnecting") ? <p className={styles.timer} role="timer">{splitTime(elapsed)}</p> : null}
-        {view.kind === "video" ? <div className="video-stage">
-          {remote ? <video ref={remoteVideo} autoPlay playsInline /> : <div className="video-placeholder">Waiting for the other person…</div>}
-          {local && !cameraOff ? <video className="local-preview" ref={element => { localVideo.current = element; if (element) element.srcObject = local; }} autoPlay muted playsInline /> : null}
-        </div> : <audio ref={remoteAudio} autoPlay />}
+        </div>
+        {view.kind === "video" ? <div className={styles.fullVideo}>
+          {remote ? <video ref={remoteVideo} autoPlay playsInline /> : <div className={styles.videoWaiting}>Waiting for the other person…</div>}
+          {(sharePreview || (local && !cameraOff)) ? <video className={styles.selfPreview} ref={element => { localVideo.current = element; if (element) element.srcObject = sharePreview || local; }} autoPlay muted playsInline /> : null}
+        </div> : <div className={styles.voiceStage}><div className={styles.avatarOrb}><Phone size={48} aria-hidden /></div><audio ref={remoteAudio} autoPlay /></div>}
+        {error ? <p className={styles.shareIndicator} role="status">{error}</p> : null}
+        {sharing ? <p className={styles.shareIndicator} role="status">You are sharing your screen</p> : null}
         {playbackBlocked ? <button type="button" className={styles.resumePlayback} onClick={() => void resumePlayback()}>Tap to hear the call</button> : null}
-        <div className="call-actions">
+        <div className={styles.fullActions}>
           <button type="button" onClick={toggleMute} disabled={!local} aria-pressed={muted}>{muted ? <MicOff size={17} aria-hidden /> : <Mic size={17} aria-hidden />} {muted ? "Unmute" : "Mute"}</button>
-          {view.kind === "video" ? <button type="button" onClick={toggleCamera} disabled={!local || cameraSwitching} aria-pressed={cameraOff}>{cameraOff ? <Video size={17} aria-hidden /> : <VideoOff size={17} aria-hidden />} {cameraOff ? "Camera on" : "Camera off"}</button> : null}
-          {view.kind === "video" && view.phase === "active" ? <button type="button" onClick={() => void switchCamera()} disabled={!local || cameraOff || cameraSwitching}>{cameraSwitching ? "Switching…" : "Switch camera"}</button> : null}
+          {view.kind === "video" ? <button type="button" onClick={toggleCamera} disabled={!local || cameraSwitching || sharing || sharingBusy} aria-pressed={cameraOff}>{cameraOff ? <Video size={17} aria-hidden /> : <VideoOff size={17} aria-hidden />} {cameraOff ? "Camera on" : "Camera off"}</button> : null}
+          {view.kind === "video" && view.phase === "active" ? <button type="button" onClick={() => void switchCamera()} disabled={!local || cameraOff || cameraSwitching || sharing || sharingBusy}>{cameraSwitching ? "Switching…" : "Switch camera"}</button> : null}
+          {view.kind === "video" && (sharing || (shareSupported && view.phase === "active")) ? <button type="button" onClick={() => { if (sharing && current.current) void stopSharing(current.current); else void startSharing(); }} disabled={sharingBusy || cameraSwitching} aria-pressed={sharing}><MonitorUp size={18} aria-hidden /> {sharing ? "Stop sharing" : sharingBusy ? "Opening picker…" : "Share screen"}</button> : null}
           <button type="button" className="reject-call" onClick={() => { if (current.current) finish(current.current, "ended"); }}><PhoneOff size={17} aria-hidden /> End call</button>
         </div>
       </div>
-    </div> : null}
-    {error ? <div className="call-error" role="status">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss call notice"><X size={17} aria-hidden /></button></div> : null}
+    </div>, document.body) : null}
+    {error && !view ? <div className="call-error" role="status">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss call notice"><X size={17} aria-hidden /></button></div> : null}
   </>;
 }
