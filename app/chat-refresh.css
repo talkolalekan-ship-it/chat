@@ -358,3 +358,13 @@
 
 .bibatech-credit .bibatech-tagline{display:block;margin-top:3px;font-size:11px;font-weight:500;color:inherit;}
 .chat-workspace .dashboard-footer.bibatech-credit{flex-direction:column;align-items:center;gap:0;}
+
+/* Unread counts and notification navigation retain an unsent draft. */
+.chat-workspace .dashboard-nav button{position:relative}
+.chat-workspace .nav-unread{position:absolute;top:4px;right:6px;min-width:18px;height:18px;display:grid;place-items:center;border-radius:10px;background:#128c65;color:white;font-size:10px;font-style:normal;line-height:1;padding:0 3px}
+.chat-workspace .resume-thread{display:none}
+@media(max-width:720px){
+ .chat-workspace.notification-dashboard:has(.chat-head) .sidebar{display:flex;flex-direction:column}
+ .chat-workspace.notification-dashboard:has(.chat-head) .conversation{display:none}
+ .chat-workspace.notification-dashboard .resume-thread{display:block;border:1px solid var(--line);background:var(--tint);color:var(--green);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-weight:700;width:100%;text-align:left}
+}

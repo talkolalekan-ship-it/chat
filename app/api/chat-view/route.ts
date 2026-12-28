@@ -10,7 +10,7 @@ export async function POST(request:Request){
   if(!request.headers.get("content-type")?.includes("application/json"))return json({error:"Invalid request"},400);
   try {
     const input=await request.json();
-    if(!input||typeof input.accountId!=="string"||typeof input.view!=="string"||!["inbox","direct","group","peer"].includes(input.view))return json({error:"Invalid request"},400);
+    if(!input||typeof input.accountId!=="string"||typeof input.view!=="string"||!["inbox","direct","group","peer","ack"].includes(input.view))return json({error:"Invalid request"},400);
     if(input.beforeId!==undefined&&(!Number.isInteger(input.beforeId)||input.beforeId<1||input.beforeId>2147483647))return json({error:"Invalid cursor"},400);
     return json(await readChatView(input));
   }catch(error){

@@ -1,5 +1,6 @@
 "use server";
 import { createHmac } from "node:crypto";
+import { deletedPlaceholder, validMessageIds } from "@/lib/message-reliability";
 import { headers } from "next/headers";
 import { after } from "next/server";
 import { and, asc, desc, eq, exists, gt, ilike, inArray, isNull, or, sql } from "drizzle-orm";
@@ -90,33 +91,31 @@ async function listChats(me:string) {
 }
 
 export async function getMessages(partnerId:string, beforeId?:number) {
-  return listDirectMessages(await currentUser(),partnerId,beforeId,true);
+  return listDirectMessages(await currentUser(),partnerId,beforeId);
 }
-async function listDirectMessages(me:string,partnerId:string,beforeId?:number,markRead=false) {
+async function listDirectMessages(me:string,partnerId:string,beforeId?:number,changedIds?:number[]) {
   if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
-  if (markRead && beforeId === undefined) {
-    await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,partnerId),eq(messages.recipientId,me),isNull(messages.readAt)));
-  }
   const rows=await db.select().from(messages).where(and(
     or(and(eq(messages.senderId,me),eq(messages.recipientId,partnerId)),and(eq(messages.senderId,partnerId),eq(messages.recipientId,me))),
+    changedIds ? and(inArray(messages.id,changedIds),sql`(${messages.editedAt} is not null or ${messages.deletedAt} is not null)`) : undefined,
     beforeId === undefined ? undefined : sql`(${messages.createdAt}, ${messages.id}) < (${
       db.select({sentAt:pageCursor.createdAt,id:pageCursor.id}).from(pageCursor).where(and(eq(pageCursor.id,beforeId),
         or(and(eq(pageCursor.senderId,me),eq(pageCursor.recipientId,partnerId)),and(eq(pageCursor.senderId,partnerId),eq(pageCursor.recipientId,me))),
       ))
     })`,
-  )).orderBy(desc(messages.createdAt),desc(messages.id)).limit(MESSAGE_PAGE_SIZE);
-  const reactions = await reactionsByMessage(rows.map(m=>m.id));
-  return rows.reverse().map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.get(m.id)??[]}));
+  )).orderBy(desc(messages.createdAt),desc(messages.id)).limit(changedIds?changedIds.length:MESSAGE_PAGE_SIZE);
+  const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
+  return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number) {
-  const me=await currentUser(); const body=bodyInput.trim();
+export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number,accountId?:string) {
+  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
   if(!body || body.length>4000 || partnerId===me) return {ok:false,error:"Check your message and try again."};
   const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
   if(!recipient) return {ok:false,error:"That account was not found."};
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
   if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
   const [saved]=await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null}).returning({id:messages.id,createdAt:messages.createdAt});
-  await notifyAfterSend(() => sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"}));
+  await notifyAfterSend(() => sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+saved.id,kind:"message"}));
   return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
 }
 export async function addContact(phoneInput:string) {
@@ -149,22 +148,22 @@ async function listGroups(me:string) {
 export async function getGroupMessages(groupId:number, beforeId?:number) {
   return listGroupMessages(await currentUser(),groupId,beforeId);
 }
-async function listGroupMessages(me:string,groupId:number,beforeId?:number) {
+async function listGroupMessages(me:string,groupId:number,beforeId?:number,changedIds?:number[]) {
   if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return [];
   const rows=await db.select({id:messages.id,body:messages.body,senderId:messages.senderId,senderName:user.name,createdAt:messages.createdAt,attachmentUrl:messages.attachmentUrl,attachmentType:messages.attachmentType,attachmentName:messages.attachmentName,replyToId:messages.replyToId,editedAt:messages.editedAt,deletedAt:messages.deletedAt})
     .from(messages).innerJoin(user,eq(user.id,messages.senderId))
-    .where(and(eq(messages.groupId,groupId),beforeId === undefined ? undefined : sql`(${messages.createdAt}, ${messages.id}) < (${
+    .where(and(eq(messages.groupId,groupId),changedIds ? and(inArray(messages.id,changedIds),sql`(${messages.editedAt} is not null or ${messages.deletedAt} is not null)`) : undefined,beforeId === undefined ? undefined : sql`(${messages.createdAt}, ${messages.id}) < (${
       db.select({sentAt:pageCursor.createdAt,id:pageCursor.id}).from(pageCursor).where(and(eq(pageCursor.id,beforeId),eq(pageCursor.groupId,groupId)))
     })`))
-    .orderBy(desc(messages.createdAt),desc(messages.id)).limit(MESSAGE_PAGE_SIZE);
-  const reactions = await reactionsByMessage(rows.map(m=>m.id));
-  return rows.reverse().map(m=>({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,reactions:reactions.get(m.id)??[]}));
+    .orderBy(desc(messages.createdAt),desc(messages.id)).limit(changedIds?changedIds.length:MESSAGE_PAGE_SIZE);
+  const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
+  return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number) {
-  const me=await currentUser(); const body=bodyInput.trim();
+export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number,accountId?:string) {
+  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
   if(!body || body.length>4000) return {ok:false,error:"Check your message and try again."};
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
@@ -174,7 +173,7 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
   await notifyAfterSend(async () => {
     const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
-    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+groupId,kind:"group"})));
+    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+saved.id,kind:"group"})));
   });
   return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
 }
@@ -219,22 +218,25 @@ export async function getStatuses() {
 export async function editMessage(messageId:number, bodyInput:string) {
   const me=await currentUser();const body=bodyInput.trim();
   if(!Number.isInteger(messageId)||!body||body.length>4000) return {ok:false,error:"Message text is invalid."};
-  const [message]=await db.select().from(messages).where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).limit(1);
-  if(!message) return {ok:false,error:"Message not found or cannot be edited."};
-  await db.update(messages).set({body,editedAt:new Date()}).where(eq(messages.id,messageId));
-  return {ok:true};
+  const now=new Date();
+  const [saved]=await db.update(messages).set({body,editedAt:now})
+    .where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).returning({id:messages.id});
+  if(!saved)return {ok:false,error:"Message not found or cannot be edited."} as const;
+  return {ok:true,body,revision:now.toISOString()} as const;
 }
 export async function deleteMessage(messageId:number) {
   const me=await currentUser();
-  const [message]=await db.select({id:messages.id}).from(messages).where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).limit(1);
-  if(!message) return {ok:false,error:"Message not found or cannot be deleted."};
-  await db.update(messages).set({body:"This message was deleted",deletedAt:new Date()}).where(eq(messages.id,messageId));
-  return {ok:true};
+  if(!Number.isInteger(messageId))return {ok:false,error:"Invalid message."} as const;
+  const now=new Date();
+  const [saved]=await db.update(messages).set({body:"This message was deleted",deletedAt:now,attachmentUrl:null,attachmentType:null,attachmentName:null,attachmentSize:null,replyToId:null})
+    .where(and(eq(messages.id,messageId),eq(messages.senderId,me),isNull(messages.deletedAt))).returning({id:messages.id});
+  if(!saved)return {ok:false,error:"Message not found or cannot be deleted."} as const;
+  return {ok:true,revision:now.toISOString()} as const;
 }
 export async function toggleReaction(messageId:number, emoji:string) {
   const me=await currentUser();
   if(!Number.isInteger(messageId)||!["👍","❤️","😂","😮","😢","🙏"].includes(emoji)) return {ok:false,error:"Unsupported reaction."};
-  const [message]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId,groupId:messages.groupId}).from(messages).where(eq(messages.id,messageId)).limit(1);
+  const [message]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId,groupId:messages.groupId}).from(messages).where(and(eq(messages.id,messageId),isNull(messages.deletedAt))).limit(1);
   if(!message) return {ok:false,error:"Message not found."};
   if(message.groupId!==null){
     const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,message.groupId),eq(groupMembers.userId,me))).limit(1);
@@ -246,8 +248,9 @@ export async function toggleReaction(messageId:number, emoji:string) {
   return {ok:true};
 }
 
-export async function sendAttachment(input:{recipientId?:string;groupId?:number;url:string;mimeType:string;name:string;size:number;caption?:string}) {
+export async function sendAttachment(input:{recipientId?:string;groupId?:number;url:string;mimeType:string;name:string;size:number;caption?:string;accountId?:string}) {
   const me=await currentUser();
+  if(input.accountId!==undefined&&input.accountId!==me)return {ok:false,error:"Sign in again before sending this file."};
   const cloudName=process.env.CLOUDINARY_CLOUD_NAME;
   let parsed:URL;
   try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
@@ -260,16 +263,17 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
   if(input.groupId){
     const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
     if(!member)return {ok:false,error:"You are not a member of this group."};
-    await db.insert(messages).values({senderId:me,groupId:input.groupId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
-    const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,input.groupId));
-    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group attachment",body:"A group member shared a file.",url:"/",tag:"chat-group-"+input.groupId,kind:"group"})));
+    const [saved]=await db.insert(messages).values({senderId:me,groupId:input.groupId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size}).returning({id:messages.id});
+    await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,input.groupId));
+    await notifyAfterSend(async()=>{const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,input.groupId!));
+    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group attachment",body:"A group member shared a file.",url:"/",tag:"chat-group-"+saved.id,kind:"group"})))});
   }else if(input.recipientId){
     if(input.recipientId===me)return {ok:false,error:"Invalid recipient."};
     const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,input.recipientId)).limit(1);
     if(!recipient)return {ok:false,error:"Recipient not found."};
     if(await directBlocked(me,input.recipientId))return {ok:false,error:"This conversation is unavailable."};
-    await db.insert(messages).values({senderId:me,recipientId:input.recipientId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size});
-    await sendPushToUser(input.recipientId,{title:"New attachment",body:"You received a file.",url:"/",tag:"chat-message-"+me,kind:"message"});
+    const [saved]=await db.insert(messages).values({senderId:me,recipientId:input.recipientId,body:caption||name,attachmentUrl:input.url,attachmentType:input.mimeType,attachmentName:name,attachmentSize:input.size}).returning({id:messages.id});
+    await notifyAfterSend(()=>sendPushToUser(input.recipientId!,{title:"New attachment",body:"You received a file.",url:"/",tag:"chat-message-"+saved.id,kind:"message"}));
   }else return {ok:false,error:"Choose a conversation."};
   return {ok:true};
 }
@@ -517,13 +521,14 @@ export async function forwardMessage(messageId:number,targetEmail:string) {
   const me=await currentUser();const email=targetEmail.trim().toLowerCase();
   const [target]=await db.select({id:user.id}).from(user).where(eq(user.email,email)).limit(1);
   if(!target||target.id===me||await directBlocked(me,target.id))return {ok:false,error:"Recipient not available."};
-  const [source]=await db.select().from(messages).where(eq(messages.id,messageId)).limit(1);
+  const [source]=await db.select().from(messages).where(and(eq(messages.id,messageId),isNull(messages.deletedAt))).limit(1);
   if(!source)return {ok:false,error:"Message not found."};
   let allowed=false;
   if(source.groupId!==null){const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,source.groupId),eq(groupMembers.userId,me))).limit(1);allowed=!!member}
   else allowed=source.senderId===me||source.recipientId===me;
   if(!allowed)return {ok:false,error:"You cannot forward this message."};
-  await db.insert(messages).values({senderId:me,recipientId:target.id,body:source.body,attachmentUrl:source.attachmentUrl,attachmentType:source.attachmentType,attachmentName:source.attachmentName,attachmentSize:source.attachmentSize,forwardedFromId:source.id});
+  const [saved]=await db.insert(messages).values({senderId:me,recipientId:target.id,body:source.body,attachmentUrl:source.attachmentUrl,attachmentType:source.attachmentType,attachmentName:source.attachmentName,attachmentSize:source.attachmentSize,forwardedFromId:source.id}).returning({id:messages.id});
+  await notifyAfterSend(()=>sendPushToUser(target.id,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+saved.id,kind:"message"}));
   return {ok:true};
 }
 
@@ -561,12 +566,12 @@ export async function searchMessages(input:{query:string;partnerId?:string;group
     const [member]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,input.groupId),eq(groupMembers.userId,me))).limit(1);
     if(!member)return [];
     return db.select({id:messages.id,body:messages.body,createdAt:messages.createdAt,senderId:messages.senderId})
-      .from(messages).where(and(eq(messages.groupId,input.groupId),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
+      .from(messages).where(and(eq(messages.groupId,input.groupId),isNull(messages.deletedAt),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
   }
   if(input.partnerId){
     if(await directBlocked(me,input.partnerId))return [];
     return db.select({id:messages.id,body:messages.body,createdAt:messages.createdAt,senderId:messages.senderId})
-      .from(messages).where(and(or(and(eq(messages.senderId,me),eq(messages.recipientId,input.partnerId)),and(eq(messages.senderId,input.partnerId),eq(messages.recipientId,me))),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
+      .from(messages).where(and(or(and(eq(messages.senderId,me),eq(messages.recipientId,input.partnerId)),and(eq(messages.senderId,input.partnerId),eq(messages.recipientId,me))),isNull(messages.deletedAt),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
   }
   return [];
 }
@@ -574,20 +579,25 @@ export async function searchMessages(input:{query:string;partnerId?:string;group
 // Private view requests run independently of Next's serialized client action
 // queue. Keep the same account, participant and membership checks for reads.
 export async function readChatView(input:{
-  accountId:string;view:"inbox"|"direct"|"group"|"peer";
-  partnerId?:string;groupId?:number;beforeId?:number;visible?:boolean;
+  accountId:string;view:"inbox"|"direct"|"group"|"peer"|"ack";
+  partnerId?:string;groupId?:number;beforeId?:number;visible?:boolean;ids?:number[];
 }) {
   const me=await currentUser();
   if(me!==input.accountId)throw new Error("Please sign in to continue.");
+  if(input.ids!==undefined&&!validMessageIds(input.ids))throw new Error("Invalid conversation request.");
+  if(input.view==="ack"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me&&input.ids){
+    await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,input.partnerId),eq(messages.recipientId,me),isNull(messages.readAt),inArray(messages.id,input.ids)));
+    return {ok:true};
+  }
   if(input.view==="inbox"){
     const [chatList,groupList]=await Promise.all([listChats(me),listGroups(me)]);
     return {chats:chatList,groups:groupList};
   }
   if(input.view==="direct"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me){
-    return listDirectMessages(me,input.partnerId,input.beforeId,input.visible===true);
+    return listDirectMessages(me,input.partnerId,input.beforeId,input.ids);
   }
   if(input.view==="group"&&Number.isInteger(input.groupId)&&input.groupId!>0&&input.groupId!<=2147483647){
-    return listGroupMessages(me,input.groupId!,input.beforeId);
+    return listGroupMessages(me,input.groupId!,input.beforeId,input.ids);
   }
   if(input.view==="peer"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me){
     const offline={online:false,lastSeen:null,typing:false};
