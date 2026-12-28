@@ -1,4 +1,4 @@
-export type ViewRequest={view:"inbox"|"direct"|"group"|"peer";partnerId?:string;groupId?:number;beforeId?:number;visible?:boolean};
+export type ViewRequest={view:"inbox"|"direct"|"group"|"peer"|"ack";partnerId?:string;groupId?:number;beforeId?:number;visible?:boolean;ids?:number[]};
 export async function chatView<T>(accountId:string,input:ViewRequest,controller=new AbortController()):Promise<T>{
  const timeout=setTimeout(()=>controller.abort(),15000);
  try{
