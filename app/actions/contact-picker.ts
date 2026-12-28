@@ -39,10 +39,15 @@ export async function pickerPeople(expected:string,mode:PickMode,query:string,gr
   }
  }
  const own=db.select({id:contacts.id}).from(contacts).where(and(eq(contacts.userId,me),eq(contacts.contactUserId,user.id)));
+ // Correlated EXISTS keeps one row per person even with many messages.
+ // Only direct chats involving the signed-in account qualify (not shared groups).
+ const sent=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.senderId,me),eq(messages.recipientId,user.id)));
+ const received=db.select({id:messages.id}).from(messages).where(and(isNull(messages.groupId),eq(messages.recipientId,me),eq(messages.senderId,user.id)));
+ const known=or(sql`exists (${own})`,sql`exists (${sent})`,sql`exists (${received})`);
  const current=mode==="members"&&validInt(groupId)?db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,user.id))):null;
  return db.select({id:user.id,name:user.name,image:user.image,role:sql<string|null>`null`}).from(user)
-  .where(and(allowed(me),mode==="forward"||q.length<2?sql`exists (${own})`:undefined,q.length>=2?matchName(q):undefined,current?sql`not exists (${current})`:undefined))
-  .orderBy(asc(user.name),asc(user.id)).limit(100);
+  .where(and(allowed(me),mode==="forward"?sql`exists (${own})`:q.length<2?known:undefined,q.length>=2?matchName(q):undefined,current?sql`not exists (${current})`:undefined))
+  .orderBy(mode==="forward"?asc(user.name):sql`case when ${known} then 0 else 1 end`,asc(user.name),asc(user.id)).limit(100);
 }
 
 export async function forwardByContact(expected:string,messageId:number,targetId:string){
