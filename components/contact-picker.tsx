@@ -26,7 +26,7 @@ export default function ContactPicker({accountId,mode,messageId,groupId,onClose,
     await manageGroupById(accountId,groupId!,selected[0].id,action);
    if(!alive.current)return;
    if(!result.ok){setError(result.error||"Could not complete this action.");return}
-   onComplete("groupId" in result?{groupId:result.groupId}:{});
+   onComplete("groupId" in result&&typeof result.groupId==="number"?{groupId:result.groupId}:{});
   }catch(e){if(alive.current)setError(e instanceof Error?e.message:"Could not complete this action.")}
   finally{flight.current=false;if(alive.current)setBusy(false)}
  };
