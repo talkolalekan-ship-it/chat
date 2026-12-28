@@ -111,10 +111,10 @@ async function listDirectMessages(me:string,partnerId:string,beforeId?:number,ch
 type TextDestination={recipientId:string;groupId:null}|{recipientId:null;groupId:number};
 async function sendText(me:string,destination:TextDestination,bodyInput:string,replyToId?:number,clientIntentId?:string){
  const body=typeof bodyInput==="string"?bodyInput.trim():"";
- if(!body||body.length>4000||destination.recipientId===me||replyToId!==undefined&&(!Number.isInteger(replyToId)||replyToId<1||replyToId>2147483647))return {ok:false,error:"Check your message and try again."};
+ if(!body||body.length>4000||destination.recipientId===me||replyToId!==undefined&&(!Number.isInteger(replyToId)||replyToId<1||replyToId>2147483647))return {ok:false,error:"Check your message and try again."} as const;
  const reply=replyToId??null;
  let intent:ReturnType<typeof textIntent>;
- try{intent=textIntent(clientIntentId,destination,body,reply)}catch{return {ok:false,error:"Invalid message identifier."}}
+ try{intent=textIntent(clientIntentId,destination,body,reply)}catch{return {ok:false,error:"Invalid message identifier."} as const}
  const result=await commitTextIntent(intent,{
   lookup:async()=>{if(!intent)return undefined;const [row]=await db.select({id:messages.id,createdAt:messages.createdAt,clientIntentHash:messages.clientIntentHash}).from(messages).where(and(eq(messages.senderId,me),eq(messages.clientIntentId,intent.id))).limit(1);return row},
   authorize:async()=>{
@@ -147,8 +147,8 @@ async function sendText(me:string,destination:TextDestination,bodyInput:string,r
  return result;
 }
 export async function sendMessage(partnerId:string,bodyInput:string,replyToId?:number,accountId?:string,clientIntentId?:string){
- const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."};
- if(typeof partnerId!=="string"||!partnerId||partnerId.length>256)return {ok:false,error:"Invalid recipient."};
+ const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."} as const;
+ if(typeof partnerId!=="string"||!partnerId||partnerId.length>256)return {ok:false,error:"Invalid recipient."} as const;
  return sendText(me,{recipientId:partnerId,groupId:null},bodyInput,replyToId,clientIntentId);
 }
 export async function addContact(phoneInput:string) {
@@ -196,8 +196,8 @@ async function listGroupMessages(me:string,groupId:number,beforeId?:number,chang
   return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,reactions:reactions.get(m.id)??[]}));
 }
 export async function sendGroupMessage(groupId:number,bodyInput:string,replyToId?:number,accountId?:string,clientIntentId?:string){
- const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."};
- if(!Number.isInteger(groupId)||groupId<1||groupId>2147483647)return {ok:false,error:"Invalid group."};
+ const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."} as const;
+ if(!Number.isInteger(groupId)||groupId<1||groupId>2147483647)return {ok:false,error:"Invalid group."} as const;
  return sendText(me,{recipientId:null,groupId},bodyInput,replyToId,clientIntentId);
 }
 async function statusUser() {
