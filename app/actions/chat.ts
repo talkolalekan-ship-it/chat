@@ -1,5 +1,6 @@
 "use server";
 import { createHmac } from "node:crypto";
+import { textIntent, commitTextIntent } from "@/lib/text-intent";
 import { deletedPlaceholder, validMessageIds } from "@/lib/message-reliability";
 import { headers } from "next/headers";
 import { after } from "next/server";
@@ -107,16 +108,48 @@ async function listDirectMessages(me:string,partnerId:string,beforeId?:number,ch
   const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
   return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,createdAt:m.createdAt.toISOString(),read:!!m.readAt,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendMessage(partnerId:string, bodyInput:string, replyToId?:number,accountId?:string) {
-  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
-  if(!body || body.length>4000 || partnerId===me) return {ok:false,error:"Check your message and try again."};
-  const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
-  if(!recipient) return {ok:false,error:"That account was not found."};
-  if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
-  if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
-  const [saved]=await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null}).returning({id:messages.id,createdAt:messages.createdAt});
-  await notifyAfterSend(() => sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+saved.id,kind:"message"}));
-  return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
+type TextDestination={recipientId:string;groupId:null}|{recipientId:null;groupId:number};
+async function sendText(me:string,destination:TextDestination,bodyInput:string,replyToId?:number,clientIntentId?:string){
+ const body=typeof bodyInput==="string"?bodyInput.trim():"";
+ if(!body||body.length>4000||destination.recipientId===me||replyToId!==undefined&&(!Number.isInteger(replyToId)||replyToId<1||replyToId>2147483647))return {ok:false,error:"Check your message and try again."};
+ const reply=replyToId??null;
+ let intent:ReturnType<typeof textIntent>;
+ try{intent=textIntent(clientIntentId,destination,body,reply)}catch{return {ok:false,error:"Invalid message identifier."}}
+ const result=await commitTextIntent(intent,{
+  lookup:async()=>{if(!intent)return undefined;const [row]=await db.select({id:messages.id,createdAt:messages.createdAt,clientIntentHash:messages.clientIntentHash}).from(messages).where(and(eq(messages.senderId,me),eq(messages.clientIntentId,intent.id))).limit(1);return row},
+  authorize:async()=>{
+   if(destination.recipientId!==null){
+    const partnerId=destination.recipientId;
+    const [recipient]=await db.select({id:user.id}).from(user).where(eq(user.id,partnerId)).limit(1);
+    if(!recipient)return "That account was not found.";
+    if(await directBlocked(me,partnerId))return "This conversation is unavailable.";
+    if(reply){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,reply)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return "Reply target is not in this conversation.";}
+   }else{
+    const groupId=destination.groupId;
+    const [membership]=await db.select({id:groupMembers.id}).from(groupMembers).where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
+    if(!membership)return "You are not a member of this group.";
+    if(reply){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,reply)).limit(1);if(!source||source.groupId!==groupId)return "Reply target is not in this group.";}
+   }
+   return null;
+  },
+  insert:async()=>db.transaction(async tx=>{
+   const [row]=await tx.insert(messages).values({senderId:me,...destination,body,replyToId:reply,clientIntentId:intent?.id??null,clientIntentHash:intent?.hash??null})
+    .onConflictDoNothing({target:[messages.senderId,messages.clientIntentId]}).returning({id:messages.id,createdAt:messages.createdAt,clientIntentHash:messages.clientIntentHash});
+   if(row&&destination.groupId!==null)await tx.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,destination.groupId));
+   return row;
+  }),
+  notify:async(row)=>{
+   if(destination.recipientId!==null){const partnerId=destination.recipientId;await notifyAfterSend(()=>sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+row.id,kind:"message"}));return}
+   const groupId=destination.groupId;
+   await notifyAfterSend(async()=>{const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+row.id,kind:"group"})))});
+  }
+ });
+ return result;
+}
+export async function sendMessage(partnerId:string,bodyInput:string,replyToId?:number,accountId?:string,clientIntentId?:string){
+ const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."};
+ if(typeof partnerId!=="string"||!partnerId||partnerId.length>256)return {ok:false,error:"Invalid recipient."};
+ return sendText(me,{recipientId:partnerId,groupId:null},bodyInput,replyToId,clientIntentId);
 }
 export async function addContact(phoneInput:string) {
   const me=await currentUser(); const raw=phoneInput.trim(); const digits=raw.replace(/\D/g,"");
@@ -140,7 +173,7 @@ export async function createGroup(nameInput:string, memberEmails:string[]) {
 }
 export async function getGroups() { return listGroups(await currentUser()); }
 async function listGroups(me:string) {
-  const rows=await db.select({id:chatGroups.id,name:chatGroups.name,description:chatGroups.description,createdAt:chatGroups.createdAt})
+  const rows=await db.select({id:chatGroups.id,name:chatGroups.name,description:chatGroups.description,createdAt:chatGroups.createdAt,role:groupMembers.role})
     .from(chatGroups).innerJoin(groupMembers,eq(groupMembers.groupId,chatGroups.id))
     .where(eq(groupMembers.userId,me)).orderBy(desc(chatGroups.updatedAt));
   return rows;
@@ -162,20 +195,10 @@ async function listGroupMessages(me:string,groupId:number,beforeId?:number,chang
   const reactions = await reactionsByMessage(rows.filter(m=>!m.deletedAt).map(m=>m.id));
   return rows.reverse().map(m=>deletedPlaceholder({id:m.id,body:m.body,fromMe:m.senderId===me,senderName:m.senderName,createdAt:m.createdAt.toISOString(),replyToId:m.replyToId,attachmentUrl:m.attachmentUrl,attachmentType:m.attachmentType,attachmentName:m.attachmentName,edited:!!m.editedAt,deleted:!!m.deletedAt,revision:(m.deletedAt??m.editedAt)?.toISOString()??null,reactions:reactions.get(m.id)??[]}));
 }
-export async function sendGroupMessage(groupId:number, bodyInput:string, replyToId?:number,accountId?:string) {
-  const me=await currentUser(); if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."}; const body=bodyInput.trim();
-  if(!body || body.length>4000) return {ok:false,error:"Check your message and try again."};
-  const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
-    .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
-  if(!membership) return {ok:false,error:"You are not a member of this group."};
-  if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}
-  const [saved]=await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null}).returning({id:messages.id,createdAt:messages.createdAt});
-  await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
-  await notifyAfterSend(async () => {
-    const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
-    await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+saved.id,kind:"group"})));
-  });
-  return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
+export async function sendGroupMessage(groupId:number,bodyInput:string,replyToId?:number,accountId?:string,clientIntentId?:string){
+ const me=await currentUser();if(accountId!==undefined&&me!==accountId)return {ok:false,error:"Sign in again before sending."};
+ if(!Number.isInteger(groupId)||groupId<1||groupId>2147483647)return {ok:false,error:"Invalid group."};
+ return sendText(me,{recipientId:null,groupId},bodyInput,replyToId,clientIntentId);
 }
 async function statusUser() {
   const session=await auth.api.getSession({headers:await headers()});
