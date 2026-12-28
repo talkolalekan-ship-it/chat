@@ -196,7 +196,7 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   return()=>{clearTimeout(delay);clearInterval(timer);void setTypingStatus(partnerId,false).catch(()=>{})};
  },[partnerId,isDrafting]);
  useEffect(()=>{refreshDispatch.current=refreshMessages;void refreshMessages()},[refreshMessages]);
- useEffect(()=>()=>{cancelRefresh(threadFlight);cancelRefresh(inboxFlight)},[]);
+ useEffect(()=>()=>{cancelRefresh(threadFlight);cancelRefresh(inboxFlight);selectedThread.current="";threadSelection.current++},[]);
  useLayoutEffect(()=>{
   const viewport=messageViewport.current;
   const intent=viewportState.current;
@@ -229,7 +229,7 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   viewportState.current={mode:"bottom"};setPending({key,body:text});
   let saved=false;
   try{
-   const result=partnerId?await sendMessage(partnerId,text,reply?.id):await sendGroupMessage(groupId!,text,reply?.id);
+   const result=partnerId?await sendMessage(partnerId,text,reply?.id,me.id):await sendGroupMessage(groupId!,text,reply?.id,me.id);
    if(!result.ok)throw new Error(result.error||"Couldn’t send your message.");
    saved=true;
    // The server has committed this row. Display it immediately rather than
@@ -260,13 +260,13 @@ export default function ChatHome({me}:{me:{id:string;name:string;email:string}})
   try{
    const url=await uploadToCloud(file,mime);
    if(selectedThread.current!==scopeKey||threadSelection.current!==selection)throw Error("Conversation changed. Recording was not sent.");
-   const result=await sendAttachment({recipientId:partnerId,groupId,url,mimeType:mime,name:file.name,size:file.size});
+   const result=await sendAttachment({accountId:me.id,recipientId:partnerId,groupId,url,mimeType:mime,name:file.name,size:file.size});
    if(!result.ok)throw Error(result.error||"Could not send voice note.");
    if(selectedThread.current===scopeKey&&threadSelection.current===selection){void refreshMessages();setNotice("Voice note sent.")}
    void refreshChats();
   }finally{setUploading(false)}
  }
- async function handleAttachment(e:React.ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0];e.target.value="";if(!file)return;if(!active&&!activeGroup){setNotice("Open a conversation first.");return}setUploading(true);try{const url=await uploadToCloud(file);const r=await sendAttachment({recipientId:active?.id,groupId:activeGroup?.id,url,mimeType:file.type.split(";")[0],name:file.name,size:file.size});if(!r.ok)throw new Error(r.error||"Could not send attachment.");await refreshMessages();await refreshChats();setNotice("Attachment sent.")}catch(err){setNotice(err instanceof Error?err.message:"Upload failed.")}finally{setUploading(false)}}
+ async function handleAttachment(e:React.ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0];e.target.value="";if(!file)return;if(!active&&!activeGroup){setNotice("Open a conversation first.");return}setUploading(true);try{const url=await uploadToCloud(file);const r=await sendAttachment({accountId:me.id,recipientId:active?.id,groupId:activeGroup?.id,url,mimeType:file.type.split(";")[0],name:file.name,size:file.size});if(!r.ok)throw new Error(r.error||"Could not send attachment.");await refreshMessages();await refreshChats();setNotice("Attachment sent.")}catch(err){setNotice(err instanceof Error?err.message:"Upload failed.")}finally{setUploading(false)}}
 
  async function manageActiveGroup(){if(!activeGroup)return;const email=window.prompt("Enter the registered email address of the group member");if(!email)return;const action=window.prompt("Choose: add, remove, admin, or member","add");if(!action||!["add","remove","admin","member"].includes(action))return;const r=await manageGroupMember({groupId:activeGroup.id,email,action:action as "add"|"remove"|"admin"|"member"});setNotice(r.ok?"Group updated.":r.error||"Could not update group.");}
  async function runMessageSearch(e:FormEvent){
