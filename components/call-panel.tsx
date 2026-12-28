@@ -5,12 +5,13 @@ import { createPortal } from "react-dom";
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
 import { acknowledgeIncomingCall, getIncomingCalls, getCallSignals, getCallIceServers, sendCallSignal, startCall, updateCallStatus } from "@/app/actions/chat";
 import { CALL_RING_TIMEOUT_MS } from "@/lib/call-settings";
+import { canTransition, connectionAction, connectedTime } from "@/lib/call-media.mjs";
 import styles from "./call-panel.module.css";
 
 type Kind = "audio" | "video";
 type Person = { id: string; name: string };
 type Incoming = { id: number; callerId: string; callerName: string; kind: string; createdAt: Date };
-type Phase = "preparing" | "calling" | "ringing" | "connecting" | "active";
+type Phase = "preparing" | "calling" | "ringing" | "connecting" | "active" | "reconnecting";
 type View = { name: string; kind: Kind; phase: Phase };
 type CurrentCall = {
   id: number | null;
@@ -23,6 +24,9 @@ type CurrentCall = {
   ice: RTCIceCandidateInit[];
   timer?: ReturnType<typeof setTimeout>;
   connectionTimer?: ReturnType<typeof setTimeout>;
+  establishedAt?: number;
+  switchingCamera?: boolean;
+  facing?: "user" | "environment";
 };
 export type CallPanelHandle = { start: (partner: Person, kind: Kind) => void };
 type Props = {
@@ -52,6 +56,8 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
+  const [cameraSwitching, setCameraSwitching] = useState(false);
+  const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [local, setLocal] = useState<MediaStream | null>(null);
   const [remote, setRemote] = useState<MediaStream | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -67,12 +73,14 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
   const remoteAudio = useRef<HTMLAudioElement>(null);
 
   const phase = useCallback((call: CurrentCall, next: Phase) => {
-    if (current.current !== call || (call.phase === "active" && next !== "active") || (call.phase === "connecting" && next === "ringing")) return;
+    if (current.current !== call || !canTransition(call.phase, next)) return;
     call.phase = next;
     if (next === "active") {
       clearTimeout(call.timer);
       clearTimeout(call.connectionTimer);
-      setConnectedAt(value => value ?? Date.now());
+      call.connectionTimer = undefined;
+      call.establishedAt = connectedTime(call.establishedAt ?? null, Date.now());
+      setConnectedAt(call.establishedAt);
     }
     setView(view => view ? { ...view, phase: next } : view);
   }, []);
@@ -90,6 +98,8 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     setRemote(null);
     setMuted(false);
     setCameraOff(false);
+    setCameraSwitching(false);
+    setPlaybackBlocked(false);
     setConnectedAt(null);
     setElapsed(0);
   }, []);
@@ -142,7 +152,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
         if (signal.kind === "status") {
           const { status } = JSON.parse(signal.payload) as { status?: string };
           if (status === "ringing") phase(call, "ringing");
-          if (status === "accepted" && call.phase !== "active") {
+          if (status === "accepted" && !call.establishedAt) {
             phase(call, "connecting");
             clearTimeout(call.timer);
             call.timer = setTimeout(() => finish(call, "ended", "Couldn’t connect the call. Try again."), CALL_RING_TIMEOUT_MS);
@@ -274,9 +284,31 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
 
   useEffect(() => {
     if (localVideo.current) localVideo.current.srcObject = local;
-    if (remoteVideo.current) remoteVideo.current.srcObject = remote;
-    if (remoteAudio.current) remoteAudio.current.srcObject = remote;
-  }, [local, remote, view?.kind]);
+  }, [local]);
+  useEffect(() => {
+    const element = remoteVideo.current || remoteAudio.current;
+    if (!element || !remote) return;
+    let cancelled = false;
+    element.srcObject = remote;
+    void element.play().then(() => {
+      if (!cancelled) setPlaybackBlocked(false);
+    }).catch(() => {
+      if (!cancelled) setPlaybackBlocked(true);
+    });
+    return () => { cancelled = true; };
+  }, [remote, view?.kind]);
+
+  async function resumePlayback() {
+    const call = current.current;
+    const element = remoteVideo.current || remoteAudio.current;
+    if (!call || !element) return;
+    try {
+      await element.play();
+      if (current.current === call) setPlaybackBlocked(false);
+    } catch {
+      if (current.current === call) setPlaybackBlocked(true);
+    }
+  }
 
   async function createPeer(call: CurrentCall, stream: MediaStream) {
     const iceServers = await getCallIceServers();
@@ -303,14 +335,17 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     };
     pc.onconnectionstatechange = () => {
       if (current.current !== call) return;
-      clearTimeout(call.connectionTimer);
-      if (pc.connectionState === "connected") {
+      const action = connectionAction(pc.connectionState, !!call.establishedAt);
+      if (action === "connected") {
         phase(call, "active");
         setError("");
-      } else if (pc.connectionState === "failed") {
-        finish(call, "ended", "Couldn’t connect the call. Try another network or try again.");
-      } else if (pc.connectionState === "disconnected") {
-        call.connectionTimer = setTimeout(() => finish(call, "ended", "The connection dropped. Try calling again."), 10000);
+      } else if (action === "failed") {
+        finish(call, "ended", call.establishedAt ? "The connection dropped. Try calling again." : "Couldn’t connect the call. Try another network or try again.");
+      } else if (action === "recover") {
+        if (call.establishedAt) phase(call, "reconnecting");
+        if (!call.connectionTimer) call.connectionTimer = setTimeout(() => {
+          finish(call, "ended", "The connection dropped. Try calling again.");
+        }, 10000);
       }
     };
     return pc;
@@ -333,6 +368,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
       throw new Error("Call cancelled.");
     }
     call.local = stream;
+    call.facing = stream.getVideoTracks()[0]?.getSettings().facingMode === "environment" ? "environment" : "user";
     setLocal(stream);
     return stream;
   }
@@ -399,6 +435,36 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     setCameraOff(!cameraOff);
   }
 
+  async function switchCamera() {
+    const call = current.current;
+    const previous = call?.local?.getVideoTracks()[0];
+    const sender = call?.pc?.getSenders().find(item => item.track === previous);
+    if (!call || !previous || !sender || call.switchingCamera || cameraOff) return;
+    call.switchingCamera = true;
+    setCameraSwitching(true);
+    let nextStream: MediaStream | undefined;
+    try {
+      const facing = call.facing === "environment" ? "user" : "environment";
+      nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facing } }, audio: false });
+      const track = nextStream.getVideoTracks()[0];
+      if (!track || current.current !== call) return;
+      await sender.replaceTrack(track);
+      if (current.current !== call) return;
+      call.local = new MediaStream([...call.local!.getAudioTracks(), track]);
+      call.facing = facing;
+      previous.stop();
+      setLocal(call.local);
+      nextStream = undefined;
+      setError("");
+    } catch {
+      if (current.current === call) setError("Couldn’t switch cameras. The current camera is still selected.");
+    } finally {
+      nextStream?.getTracks().forEach(track => track.stop());
+      call.switchingCamera = false;
+      if (current.current === call) setCameraSwitching(false);
+    }
+  }
+
   useImperativeHandle(actionsRef, () => ({ start: (partner, kind) => { void callPerson(partner, kind); } }));
 
   return <>
@@ -423,15 +489,17 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     {view ? <div className="call-overlay">
       <div className="call-card call-active" role="dialog" aria-modal="true" aria-labelledby="current-call-title">
         <h2 id="current-call-title">{view.name}</h2>
-        <p aria-live="polite">{view.kind === "video" ? "Video" : "Voice"} call · {view.phase === "preparing" ? "Checking permissions…" : view.phase === "calling" ? "Calling…" : view.phase === "ringing" ? "Ringing…" : view.phase === "connecting" ? "Connecting…" : "Connected"}</p>
-        {view.phase === "active" ? <p className={styles.timer} role="timer">{splitTime(elapsed)}</p> : null}
+        <p aria-live="polite">{view.kind === "video" ? "Video" : "Voice"} call · {view.phase === "preparing" ? "Checking permissions…" : view.phase === "calling" ? "Calling…" : view.phase === "ringing" ? "Ringing…" : view.phase === "connecting" ? "Connecting…" : view.phase === "reconnecting" ? "Reconnecting…" : "Connected"}</p>
+        {(view.phase === "active" || view.phase === "reconnecting") ? <p className={styles.timer} role="timer">{splitTime(elapsed)}</p> : null}
         {view.kind === "video" ? <div className="video-stage">
           {remote ? <video ref={remoteVideo} autoPlay playsInline /> : <div className="video-placeholder">Waiting for the other person…</div>}
           {local && !cameraOff ? <video className="local-preview" ref={element => { localVideo.current = element; if (element) element.srcObject = local; }} autoPlay muted playsInline /> : null}
         </div> : <audio ref={remoteAudio} autoPlay />}
+        {playbackBlocked ? <button type="button" className={styles.resumePlayback} onClick={() => void resumePlayback()}>Tap to hear the call</button> : null}
         <div className="call-actions">
           <button type="button" onClick={toggleMute} disabled={!local} aria-pressed={muted}>{muted ? <MicOff size={17} aria-hidden /> : <Mic size={17} aria-hidden />} {muted ? "Unmute" : "Mute"}</button>
-          {view.kind === "video" ? <button type="button" onClick={toggleCamera} disabled={!local} aria-pressed={cameraOff}>{cameraOff ? <Video size={17} aria-hidden /> : <VideoOff size={17} aria-hidden />} {cameraOff ? "Camera on" : "Camera off"}</button> : null}
+          {view.kind === "video" ? <button type="button" onClick={toggleCamera} disabled={!local || cameraSwitching} aria-pressed={cameraOff}>{cameraOff ? <Video size={17} aria-hidden /> : <VideoOff size={17} aria-hidden />} {cameraOff ? "Camera on" : "Camera off"}</button> : null}
+          {view.kind === "video" && view.phase === "active" ? <button type="button" onClick={() => void switchCamera()} disabled={!local || cameraOff || cameraSwitching}>{cameraSwitching ? "Switching…" : "Switch camera"}</button> : null}
           <button type="button" className="reject-call" onClick={() => { if (current.current) finish(current.current, "ended"); }}><PhoneOff size={17} aria-hidden /> End call</button>
         </div>
       </div>
