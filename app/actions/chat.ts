@@ -47,8 +47,8 @@ async function reactionsByMessage(ids: number[]) {
   return byMessage;
 }
 
-export async function getChats() {
-  const me = await currentUser();
+export async function getChats() { return listChats(await currentUser()); }
+async function listChats(me:string) {
   // Build one row per conversation before applying the list cap. A busy
   // conversation should never crowd quieter contacts out of the list.
   const {rows} = await db.execute<{
@@ -90,9 +90,11 @@ export async function getChats() {
 }
 
 export async function getMessages(partnerId:string, beforeId?:number) {
-  const me=await currentUser();
+  return listDirectMessages(await currentUser(),partnerId,beforeId,true);
+}
+async function listDirectMessages(me:string,partnerId:string,beforeId?:number,markRead=false) {
   if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
-  if (beforeId === undefined) {
+  if (markRead && beforeId === undefined) {
     await db.update(messages).set({readAt:new Date()}).where(and(eq(messages.senderId,partnerId),eq(messages.recipientId,me),isNull(messages.readAt)));
   }
   const rows=await db.select().from(messages).where(and(
@@ -113,9 +115,9 @@ export async function sendMessage(partnerId:string, bodyInput:string, replyToId?
   if(!recipient) return {ok:false,error:"That account was not found."};
   if(await directBlocked(me,partnerId))return {ok:false,error:"This conversation is unavailable."};
   if(replyToId){const [source]=await db.select({id:messages.id,senderId:messages.senderId,recipientId:messages.recipientId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||!((source.senderId===me&&source.recipientId===partnerId)||(source.senderId===partnerId&&source.recipientId===me)))return {ok:false,error:"Reply target is not in this conversation."};}
-  await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null});
+  const [saved]=await db.insert(messages).values({senderId:me,recipientId:partnerId,body,replyToId:replyToId||null}).returning({id:messages.id,createdAt:messages.createdAt});
   await notifyAfterSend(() => sendPushToUser(partnerId,{title:"New message",body:"You have a new message.",url:"/",tag:"chat-message-"+me,kind:"message"}));
-  return {ok:true};
+  return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
 }
 export async function addContact(phoneInput:string) {
   const me=await currentUser(); const raw=phoneInput.trim(); const digits=raw.replace(/\D/g,"");
@@ -137,15 +139,17 @@ export async function createGroup(nameInput:string, memberEmails:string[]) {
   await db.insert(groupMembers).values(memberIds.map(userId=>({groupId:group.id,userId,role:userId===me?"admin":"member"})));
   return {ok:true,groupId:group.id};
 }
-export async function getGroups() {
-  const me=await currentUser();
+export async function getGroups() { return listGroups(await currentUser()); }
+async function listGroups(me:string) {
   const rows=await db.select({id:chatGroups.id,name:chatGroups.name,description:chatGroups.description,createdAt:chatGroups.createdAt})
     .from(chatGroups).innerJoin(groupMembers,eq(groupMembers.groupId,chatGroups.id))
     .where(eq(groupMembers.userId,me)).orderBy(desc(chatGroups.updatedAt));
   return rows;
 }
 export async function getGroupMessages(groupId:number, beforeId?:number) {
-  const me=await currentUser();
+  return listGroupMessages(await currentUser(),groupId,beforeId);
+}
+async function listGroupMessages(me:string,groupId:number,beforeId?:number) {
   if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 1 || beforeId > 2147483647)) return [];
   const [membership]=await db.select({id:groupMembers.id}).from(groupMembers)
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
@@ -166,13 +170,13 @@ export async function sendGroupMessage(groupId:number, bodyInput:string, replyTo
     .where(and(eq(groupMembers.groupId,groupId),eq(groupMembers.userId,me))).limit(1);
   if(!membership) return {ok:false,error:"You are not a member of this group."};
   if(replyToId){const [source]=await db.select({id:messages.id,groupId:messages.groupId}).from(messages).where(eq(messages.id,replyToId)).limit(1);if(!source||source.groupId!==groupId)return {ok:false,error:"Reply target is not in this group."};}
-  await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null});
+  const [saved]=await db.insert(messages).values({senderId:me,groupId,body,replyToId:replyToId||null}).returning({id:messages.id,createdAt:messages.createdAt});
   await db.update(chatGroups).set({updatedAt:new Date()}).where(eq(chatGroups.id,groupId));
   await notifyAfterSend(async () => {
     const members=await db.select({userId:groupMembers.userId}).from(groupMembers).where(eq(groupMembers.groupId,groupId));
     await Promise.all(members.filter(member=>member.userId!==me).map(member=>sendPushToUser(member.userId,{title:"New group message",body:"There is a new message in your group.",url:"/",tag:"chat-group-"+groupId,kind:"group"})));
   });
-  return {ok:true};
+  return {ok:true,saved:{id:saved.id,createdAt:saved.createdAt.toISOString()}};
 }
 async function statusUser() {
   const session=await auth.api.getSession({headers:await headers()});
@@ -565,4 +569,38 @@ export async function searchMessages(input:{query:string;partnerId?:string;group
       .from(messages).where(and(or(and(eq(messages.senderId,me),eq(messages.recipientId,input.partnerId)),and(eq(messages.senderId,input.partnerId),eq(messages.recipientId,me))),ilike(messages.body,`%${query}%`))).orderBy(desc(messages.createdAt)).limit(50);
   }
   return [];
+}
+
+// Private view requests run independently of Next's serialized client action
+// queue. Keep the same account, participant and membership checks for reads.
+export async function readChatView(input:{
+  accountId:string;view:"inbox"|"direct"|"group"|"peer";
+  partnerId?:string;groupId?:number;beforeId?:number;visible?:boolean;
+}) {
+  const me=await currentUser();
+  if(me!==input.accountId)throw new Error("Please sign in to continue.");
+  if(input.view==="inbox"){
+    const [chatList,groupList]=await Promise.all([listChats(me),listGroups(me)]);
+    return {chats:chatList,groups:groupList};
+  }
+  if(input.view==="direct"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me){
+    return listDirectMessages(me,input.partnerId,input.beforeId,input.visible===true);
+  }
+  if(input.view==="group"&&Number.isInteger(input.groupId)&&input.groupId!>0&&input.groupId!<=2147483647){
+    return listGroupMessages(me,input.groupId!,input.beforeId);
+  }
+  if(input.view==="peer"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me){
+    const offline={online:false,lastSeen:null,typing:false};
+    const blocked=exists(db.select({id:blockedUsers.id}).from(blockedUsers).where(or(
+      and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,input.partnerId)),
+      and(eq(blockedUsers.blockerId,input.partnerId),eq(blockedUsers.blockedId,me)),
+    )));
+    const [peer]=await db.select({lastSeen:userPresence.lastSeen,typingAt:typingStates.updatedAt})
+      .from(user).leftJoin(userPresence,eq(userPresence.userId,user.id))
+      .leftJoin(typingStates,and(eq(typingStates.userId,user.id),eq(typingStates.recipientId,me)))
+      .where(and(eq(user.id,input.partnerId),sql`not ${blocked}`)).limit(1);
+    if(!peer)return offline;
+    return {online:!!peer.lastSeen&&peer.lastSeen.getTime()>Date.now()-60000,lastSeen:peer.lastSeen?.toISOString()??null,typing:!!peer.typingAt&&peer.typingAt.getTime()>Date.now()-6000};
+  }
+  throw new Error("Invalid conversation request.");
 }
