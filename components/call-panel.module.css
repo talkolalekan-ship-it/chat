@@ -62,3 +62,38 @@
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
+
+.fullCall {
+ position: fixed; inset: 0; z-index: 2147483000;
+ background: radial-gradient(ellipse at 50% 20%, #1e4b43 0%, #0a302c 42%, #071916 100%);
+ color: #f3fff9; overflow: auto; overscroll-behavior: contain;
+ display: flex; align-items: stretch; justify-content: center;
+ min-height: 100dvh; width: 100%; box-sizing: border-box;
+}
+.callScreen {
+ width: 100%; min-height: 100dvh; box-sizing: border-box;
+ padding: max(28px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+ display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center;
+}
+.callScreen h2 { color: #fff; font-size: clamp(23px, 4vw, 36px); margin: 8px 0; }
+.callScreen p { color: #d5eae1; margin: 0; }
+.callHeading { position: relative; z-index: 1; flex: none; }
+.fullVideo { position: relative; width: min(100%, 1100px); flex: 1 1 280px; min-height: 200px; max-height: 67dvh; display: grid; place-items: center; overflow: hidden; border-radius: 20px; background: #02110f; border: 1px solid #23483d; }
+.fullVideo > video:first-child:not(.selfPreview) { width: 100%; height: 100%; max-height: 67dvh; object-fit: contain; }
+.videoWaiting { padding: 24px; color: #d5eae1; }
+.selfPreview { position: absolute; right: 12px; bottom: 12px; width: clamp(84px, 20vw, 200px); max-height: 34%; border: 2px solid #d6e9df; border-radius: 12px; object-fit: contain; background: #142a25; }
+.voiceStage { flex: 1 1 200px; display: grid; place-items: center; min-height: 180px; }
+.avatarOrb { width: clamp(126px, 23vw, 200px); aspect-ratio: 1; border-radius: 50%; background: linear-gradient(135deg, #286d59, #164139); color: #d8fce7; box-shadow: 0 0 0 12px #c0f2d20b, 0 10px 40px #0003; display: grid; place-items: center; }
+.fullActions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; width: min(100%, 720px); margin-top: 12px; }
+.fullActions button { color: white; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #53746b; background: #234a41; border-radius: 22px; padding: 13px 16px; min-height: 49px; font: inherit; font-weight: 650; cursor: pointer; }
+.fullActions button:disabled { opacity: .45; cursor: not-allowed; }
+.fullActions button:focus-visible { outline: 2px solid #c1f2d8; outline-offset: 3px; }
+.fullActions :global(.reject-call) { background: #b71c36; border-color: #ef8193; color: white; }
+.fullActions :global(.accept-call) { background: #117e50; border-color: #65d5a4; color: white; }
+.shareIndicator { border-radius: 12px; background: #194638; border: 1px solid #569b7b; padding: 8px 16px; font-size: 13px; }
+@media (max-width: 480px) {
+ .callScreen { gap: 10px; }
+ .fullVideo { border-radius: 12px; max-height: 58dvh; }
+ .fullActions { gap: 8px; }
+ .fullActions button { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+}
