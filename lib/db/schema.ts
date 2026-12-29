@@ -1,4 +1,4 @@
-import { boolean, date, index, integer, pgTable, primaryKey, serial, text, timestamp, unique, uuid, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, unique, uuid, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(), name: text("name").notNull(),
@@ -107,6 +107,7 @@ export const typingStates = pgTable("typing_states", {
   id: serial("id").primaryKey(),
   userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
   recipientId: text("recipientId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull().default("typing"),
   updatedAt: timestamp("updatedAt").notNull().defaultNow()
 }, (t) => [unique().on(t.userId,t.recipientId),index("typing_recipient_idx").on(t.recipientId,t.updatedAt)]);
 
@@ -145,3 +146,13 @@ export const chatAssistantQuota = pgTable("chat_assistant_quota", {
 }, (table) => [primaryKey({ columns: [table.scopeKey, table.dayUtc] })]);
 
 export const contactProfilePrivacy=pgTable("contact_profile_privacy",{userId:text("userId").primaryKey().references(()=>user.id,{onDelete:"cascade"}),sharePhone:boolean("sharePhone").notNull().default(false)});
+
+// Private, server-only AI history. The SQL migration additionally enables RLS
+// and revokes direct API grants. It never references normal conversations.
+export const chatAssistantThread = pgTable("chat_assistant_thread", {
+  ownerId: text("owner_id").notNull().references(()=>user.id,{onDelete:"cascade"}),
+  id: uuid("id").notNull(),
+  turns: jsonb("turns").notNull().default([]),
+  revision: integer("revision").notNull().default(0),
+  updatedAt: timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+}, table=>[primaryKey({columns:[table.ownerId,table.id]})]);

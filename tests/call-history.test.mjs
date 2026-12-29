@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {historyLabel,answeredDuration,mergeCallTimeline} from '../lib/call-history.mjs';
+const call={id:2,kind:'video',status:'ended',direction:'incoming',createdAt:'2026-12-28T12:00:00Z',answeredAt:'2026-12-28T12:00:30Z',endedAt:'2026-12-28T12:02:05Z'};
+test('duration excludes ringing and labels as answered time',()=>{assert.equal(answeredDuration(call),'01:35');assert.equal(historyLabel(call).status,'Ended');assert.equal(answeredDuration({...call,answeredAt:null}),null);assert.equal(historyLabel({...call,answeredAt:null}).status,'Not answered')});
+test('missed and invalid durations never show arbitrary times',()=>{assert.equal(historyLabel({...call,status:'missed'}).status,'Missed');assert.equal(answeredDuration({...call,endedAt:'invalid'}),null);assert.equal(answeredDuration({...call,endedAt:call.createdAt}),null)});
+test('direct timeline puts calls between messages and never conflates ids',()=>{const items=mergeCallTimeline([{id:2,createdAt:'2026-12-28T11:59:00Z'},{id:3,createdAt:'2026-12-28T12:01:00Z'}],[call]);assert.deepEqual(items.map(x=>x.type),['message','call','message'])});

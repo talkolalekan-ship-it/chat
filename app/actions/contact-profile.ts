@@ -1,5 +1,6 @@
 "use server";
 import {headers} from "next/headers";
+import {sharedMessagesQuery,mutualGroupsQuery,chatPreferencesQuery,setChatPreferenceQuery,favoriteIdsQuery,type ChatPreference,type SharedKind,type SharedItem} from "@/lib/contact-details-sql";
 import {auth} from "@/lib/auth";
 import {pool} from "@/lib/db";
 import {profileQuery,profileWithoutPhoneQuery,saveContactQuery,type ContactProfile} from "@/lib/contact-profile-sql";
@@ -43,4 +44,28 @@ export async function setOwnPhonePrivacy(expected:string,enabled:boolean):Promis
    ON CONFLICT ("userId") DO UPDATE SET "sharePhone"=EXCLUDED."sharePhone"`,[me,enabled]);
   return {ok:true};
  }catch(error){if(!missingTable(error))throw error;return {ok:false};}
+}
+
+export async function getSharedContactItems(expected:string,partnerId:string,kind:SharedKind,beforeId?:number):Promise<{items:SharedItem[];more:boolean}>{
+ const me=await account(expected);
+ if(!validId(partnerId)||me===partnerId||!["media","documents","links"].includes(kind)||beforeId!==undefined&&(!Number.isInteger(beforeId)||beforeId<1||beforeId>2147483647))return {items:[],more:false};
+ const {rows}=await pool.query<SharedItem>(sharedMessagesQuery,[me,partnerId,kind,beforeId??null]);
+ return {items:rows.slice(0,30).map(row=>({...row,createdAt:new Date(row.createdAt).toISOString()})),more:rows.length>30};
+}
+export async function getMutualContactGroups(expected:string,partnerId:string):Promise<{groups:{id:number;name:string}[];more:boolean}>{
+ const me=await account(expected);if(!validId(partnerId)||me===partnerId)return {groups:[],more:false};
+ const {rows}=await pool.query<{id:number;name:string}>(mutualGroupsQuery,[me,partnerId]);
+ return {groups:rows.slice(0,50),more:rows.length>50};
+}
+export async function getContactChatPreferences(expected:string,partnerId:string):Promise<ChatPreference|null>{
+ const me=await account(expected);if(!validId(partnerId)||me===partnerId)return null;
+ try{return (await pool.query<ChatPreference>(chatPreferencesQuery,[me,partnerId])).rows[0]??null}catch(error){if(!missingTable(error))throw error;return null}
+}
+export async function setContactChatPreference(expected:string,partnerId:string,kind:"favorite"|"muted",value:boolean):Promise<ChatPreference|null>{
+ const me=await account(expected);
+ if(!validId(partnerId)||me===partnerId||!["favorite","muted"].includes(kind)||typeof value!=="boolean")return null;
+ try{return (await pool.query<ChatPreference>(setChatPreferenceQuery,[me,partnerId,kind,value])).rows[0]??null}catch(error){if(!missingTable(error))throw error;return null;}
+}
+export async function getFavoriteContactIds(expected:string):Promise<string[]>{
+ const me=await account(expected);try{return (await pool.query<{partnerId:string}>(favoriteIdsQuery,[me])).rows.map(row=>row.partnerId)}catch(error){if(!missingTable(error))throw error;return []}
 }

@@ -1,3 +1,4 @@
+import { appendThread, readThread, threadId, TURN_CAP } from "@/lib/assistant-thread";
 import { auth } from "@/lib/auth";
 import { pool } from "@/lib/db";
 import { getChatAiConfig, imageData, limits, parseInput, providerRequest, quotaScopes, readImagePayload, textEvents, type Mode } from "@/lib/chat-ai";
@@ -39,7 +40,11 @@ async function readInput(request: Request) {
       }
       body += decoder.decode(value, { stream: true });
     }
-    return parseInput(JSON.parse(body + decoder.decode()));
+    const data=JSON.parse(body + decoder.decode());
+    if(!threadId(data?.threadId)||data?.consent!==true)return {status:400,error:"Open an assistant chat and agree to the provider disclosure first."};
+    const parsed=parseInput({mode:data.mode??"text",prompt:data.prompt});
+    if("error" in parsed)return parsed;
+    return {...parsed,threadId:data.threadId};
   } catch {
     return { status: 400, error: "This request could not be read." };
   } finally {
@@ -94,6 +99,13 @@ export async function POST(request: Request) {
     if (!config) return json({ error: "Chat73 Assistant is not enabled on this deployment." }, 503);
     const input = await readInput(request);
     if ("error" in input) return json({ error: input.error }, input.status);
+    const thread=await readThread(session.user.id,input.threadId);
+    if(!thread)return json({error:"This assistant chat is unavailable."},404);
+    if(thread.turns.length>=TURN_CAP)return json({error:"This chat has reached its 20-exchange limit. Start a new chat."},409);
+    // Only the authenticated owner's separate AI transcript is sent, never normal messages.
+    input.history=input.mode==="text"?thread.turns.filter(t=>!t.generatedImage).slice(-3).flatMap(t=>[
+      {role:"user" as const,content:t.prompt.slice(0,1000)},{role:"assistant" as const,content:t.answer.slice(0,1800)}
+    ]):[];
     if (input.mode === "image" && !config.image) return json({ error: "Image creation is not enabled." }, 503);
     if (!await reserveUsage(session.user.id, input.mode)) {
       return json({ error: input.mode === "image" ? "Today’s image limit has been reached." : "Today’s assistant limit has been reached." }, 429);
@@ -119,7 +131,9 @@ export async function POST(request: Request) {
 
     if (input.mode === "image") {
       const image = imageData(await readImagePayload(response.body));
-      return image ? json(image) : json({ error: "No supported image was returned. Try a different description." }, 502);
+      if(!image)return json({ error: "No supported image was returned. Try a different description." }, 502);
+      const saved=await appendThread(session.user.id,thread,{prompt:input.prompt,answer:"",generatedImage:true}).catch(()=>false);
+      return json({...image,saved});
     }
 
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -129,11 +143,15 @@ export async function POST(request: Request) {
     // Relay only answer text and our own terminal states. Never relay raw provider frames.
     const encoder = new TextEncoder();
     const events = textEvents(response.body);
+    let answer="";
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           const next = await events.next();
-          controller.enqueue(encoder.encode(JSON.stringify(next.done ? { done: true } : { delta: next.value }) + "\n"));
+          if(next.done){
+            const saved=await appendThread(session.user.id,thread,{prompt:input.prompt,answer}).catch(()=>false);
+            controller.enqueue(encoder.encode(JSON.stringify({ done:true,saved })+"\n"));
+          }else {answer+=next.value;controller.enqueue(encoder.encode(JSON.stringify({delta:next.value})+"\n"));}
           if (next.done) controller.close();
         } catch {
           controller.enqueue(encoder.encode('{"error":"Grok did not finish the reply."}\n'));

@@ -1,4 +1,5 @@
 "use server";
+import {receivedActivity} from "@/lib/peer-activity";
 import { normalizePhone } from "@/lib/phone";
 import { createHmac } from "node:crypto";
 import { textIntent, commitTextIntent } from "@/lib/text-intent";
@@ -502,11 +503,12 @@ export async function updateCallStatus(callId:number,status:"accepted"|"rejected
   if(!result.ok)return {ok:false,error:result.error};
   return {ok:true};
 }
-export async function getCallHistory() {
+export async function getCallHistory(partnerId?:string) {
   const me=await currentUser();
-  const rows=await db.select({id:calls.id,callerId:calls.callerId,calleeId:calls.calleeId,kind:calls.kind,status:calls.status,createdAt:calls.createdAt,callerName:user.name})
+  if(partnerId!==undefined&&(typeof partnerId!=="string"||!partnerId||partnerId===me||await directBlocked(me,partnerId)))return [];
+  const rows=await db.select({id:calls.id,callerId:calls.callerId,calleeId:calls.calleeId,kind:calls.kind,status:calls.status,createdAt:calls.createdAt,answeredAt:calls.answeredAt,endedAt:calls.endedAt,callerName:user.name})
     .from(calls).innerJoin(user,eq(user.id,calls.callerId))
-    .where(or(eq(calls.callerId,me),eq(calls.calleeId,me))).orderBy(desc(calls.createdAt)).limit(50);
+    .where(partnerId?or(and(eq(calls.callerId,me),eq(calls.calleeId,partnerId)),and(eq(calls.callerId,partnerId),eq(calls.calleeId,me))):or(eq(calls.callerId,me),eq(calls.calleeId,me))).orderBy(desc(calls.createdAt),desc(calls.id)).limit(50);
   const partnerIds=[...new Set(rows.map(row=>row.callerId===me?row.calleeId:row.callerId))];
   const partners=partnerIds.length?await db.select({id:user.id,name:user.name}).from(user).where(inArray(user.id,partnerIds)):[];
   const names=new Map(partners.map(p=>[p.id,p.name]));
@@ -569,11 +571,11 @@ export async function getUserPresence(targetId:string) {
   return {online:presence.lastSeen.getTime()>Date.now()-60000,lastSeen:presence.lastSeen.toISOString()};
 }
 
-export async function setTypingStatus(recipientId:string,typing:boolean) {
+export async function setTypingStatus(recipientId:string,typing:boolean,kind:"typing"|"recording"="typing",accountId?:string) {
   const me=await currentUser();
-  if(!recipientId||recipientId===me||await directBlocked(me,recipientId))return {ok:false};
+  if((accountId!==undefined&&accountId!==me)||!recipientId||recipientId.length>256||recipientId===me||!["typing","recording"].includes(kind)||typeof typing!=="boolean"||await directBlocked(me,recipientId))return {ok:false};
   if(!typing){await db.delete(typingStates).where(and(eq(typingStates.userId,me),eq(typingStates.recipientId,recipientId)));return {ok:true};}
-  await db.insert(typingStates).values({userId:me,recipientId,updatedAt:new Date()}).onConflictDoUpdate({target:[typingStates.userId,typingStates.recipientId],set:{updatedAt:new Date()}});
+  await db.insert(typingStates).values({userId:me,recipientId,kind,updatedAt:new Date()}).onConflictDoUpdate({target:[typingStates.userId,typingStates.recipientId],set:{kind,updatedAt:new Date()}});
   return {ok:true};
 }
 export async function getTypingStatus(senderId:string) {
@@ -624,17 +626,17 @@ export async function readChatView(input:{
     return listGroupMessages(me,input.groupId!,input.beforeId,input.ids);
   }
   if(input.view==="peer"&&typeof input.partnerId==="string"&&input.partnerId.length>0&&input.partnerId.length<=256&&input.partnerId!==me){
-    const offline={online:false,lastSeen:null,typing:false};
+    const offline={online:false,lastSeen:null,typing:false,activity:null,activityExpiresInMs:0};
     const blocked=exists(db.select({id:blockedUsers.id}).from(blockedUsers).where(or(
       and(eq(blockedUsers.blockerId,me),eq(blockedUsers.blockedId,input.partnerId)),
       and(eq(blockedUsers.blockerId,input.partnerId),eq(blockedUsers.blockedId,me)),
     )));
-    const [peer]=await db.select({lastSeen:userPresence.lastSeen,typingAt:typingStates.updatedAt})
+    const [peer]=await db.select({lastSeen:userPresence.lastSeen,typingAt:typingStates.updatedAt,activityKind:typingStates.kind})
       .from(user).leftJoin(userPresence,eq(userPresence.userId,user.id))
       .leftJoin(typingStates,and(eq(typingStates.userId,user.id),eq(typingStates.recipientId,me)))
       .where(and(eq(user.id,input.partnerId),sql`not ${blocked}`)).limit(1);
     if(!peer)return offline;
-    return {online:!!peer.lastSeen&&peer.lastSeen.getTime()>Date.now()-60000,lastSeen:peer.lastSeen?.toISOString()??null,typing:!!peer.typingAt&&peer.typingAt.getTime()>Date.now()-6000};
+    return {online:!!peer.lastSeen&&peer.lastSeen.getTime()>Date.now()-60000,lastSeen:peer.lastSeen?.toISOString()??null,...receivedActivity(peer.typingAt?.getTime(),peer.activityKind,Date.now())};
   }
   throw new Error("Invalid conversation request.");
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getChatAiConfig, imageData, limits, parseInput, providerRequest, quotaScopes, readImagePayload, textEvents } from "../lib/chat-ai.ts";
 
-const enabled = { CHAT_AI_ENABLED: "true", CHAT_AI_PROVIDER: "xai", XAI_API_KEY: "fixture-only" };
+const enabled = { CHAT_AI_ENABLED: "true", CHAT_AI_PROVIDER: "xai", CHAT_AI_SPEND_APPROVED: "true", XAI_API_KEY: "fixture-only" };
 const encoder = new TextEncoder();
 
 function stream(bytes, stride = 7) {
@@ -23,6 +23,7 @@ async function rendered(body) {
 
 test("features fail closed without independent flags and a valid model configuration", () => {
   assert.equal(getChatAiConfig({}), null);
+  assert.equal(getChatAiConfig({ ...enabled, CHAT_AI_SPEND_APPROVED: "false" }), null);
   assert.equal(getChatAiConfig({ ...enabled, XAI_API_KEY: "" }), null);
   assert.equal(getChatAiConfig({ ...enabled, CHAT_AI_PROVIDER: "gateway" }), null);
   assert.equal(getChatAiConfig({ ...enabled, CHAT_AI_MODEL: "xai/grok-4.7" }), null);
@@ -43,7 +44,7 @@ test("only bounded and alternating user/assistant history is allowed", () => {
 test("provider requests do not share account data, opt out of stored response chaining, and use an explicit one-image mode", () => {
   const config = getChatAiConfig({ ...enabled, CHAT_AI_IMAGES_ENABLED: "true" });
   const text = providerRequest(config, parseInput({ prompt: "Explain rain", contacts: ["user-contact-secret-fixture"] }));
-  assert.equal(text.url, "https://api.grok.com/v1/responses");
+  assert.equal(text.url, "https://api.x.ai/v1/responses");
   assert.equal(text.body.store, false);
   assert.equal(text.body.stream, true);
   assert.ok(text.body.max_output_tokens <= 1000);
@@ -51,7 +52,7 @@ test("provider requests do not share account data, opt out of stored response ch
   assert.equal(text.body.input[1].content, "Explain rain");
   assert.doesNotMatch(JSON.stringify(text.body), /fixture-only|user-contact-secret-fixture|\x22contacts\x22/);
   const image = providerRequest(config, parseInput({ mode: "image", prompt: "A pot of flowers" }));
-  assert.equal(image.url, "https://api.grok.com/v1/images/generations");
+  assert.equal(image.url, "https://api.x.ai/v1/images/generations");
   assert.deepEqual(image.body, { model: "grok-imagine-image-2.0", prompt: "A pot of flowers", n: 1, resolution: "1k", response_format: "b64_json", quality: "low" });
 });
 
