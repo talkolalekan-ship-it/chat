@@ -1,0 +1,11 @@
+.card{align-self:center;display:flex;align-items:center;gap:.65rem;padding:.65rem .75rem;max-width:100%;width:fit-content;border:1px solid #b8c9c3;border-radius:15px;background:#f7fffb;color:#10271d;box-shadow:0 2px 10px #0000000c;margin:.4rem 0;overflow-wrap:anywhere}
+.direction,.missed{display:grid;place-items:center;border-radius:50%;width:35px;height:35px;flex-shrink:0;background:#d7f4e2;color:#075d33}
+.missed{background:#ffe3e3;color:#942727}
+.copy{display:flex;flex-direction:column;gap:2px;font-size:.85rem}
+.copy small,.copy time{font-size:.76rem;color:#344c40}
+.callback{border:1px solid #177e48;background:#dcf7e9;color:#114b2c;padding:.5rem;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:.67rem;font-weight:600;min-height:44px;flex-shrink:0}
+.callback:disabled{opacity:.65;cursor:not-allowed}
+.callback:focus-visible{outline:2px solid #12683c;outline-offset:3px}
+:global(.theme-dark) .card,:global(.dark) .card{background:#1d3129;color:#f5fff9;border-color:#49695b}
+:global(.theme-dark) .copy small,:global(.theme-dark) .copy time,:global(.dark) .copy small,:global(.dark) .copy time{color:#c6ded1}
+@media(prefers-color-scheme:dark){.card{color-scheme:light}}

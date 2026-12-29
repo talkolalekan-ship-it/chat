@@ -11,12 +11,12 @@ type Turn = { role: "user" | "assistant"; content: string };
 export type Input = { mode: Mode; prompt: string; history: Turn[] };
 type ErrorInput = { status: number; error: string };
 
-const api = "https://api.grok.com/v1";
+const api = "https://api.x.ai/v1";
 const instructions = "You are Chat73 Assistant, an AI assistant powered by Grok. Help users write, translate, brainstorm, and answer questions. You have no access to private chats, contacts, accounts, or real-world tools. Never claim to be ChatGPT or to have taken an action in Chat73. Reply in the user's language, and decline unsafe requests briefly.";
 const modelId = /^[a-z0-9][a-z0-9._-]{0,80}$/;
 
 export function getChatAiConfig(env: Record<string, string | undefined>) {
-  if (env.CHAT_AI_ENABLED !== "true" || env.CHAT_AI_PROVIDER !== "xai") return null;
+  if (env.CHAT_AI_ENABLED !== "true" || env.CHAT_AI_PROVIDER !== "xai" || env.CHAT_AI_SPEND_APPROVED !== "true") return null;
   const token = env.XAI_API_KEY?.trim();
   const text = env.CHAT_AI_MODEL?.trim() || "grok-4.7";
   const image = env.CHAT_AI_IMAGE_MODEL?.trim() || "grok-imagine-image-2.0";

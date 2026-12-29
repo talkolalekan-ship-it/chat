@@ -3,9 +3,9 @@ import {useEffect,useRef,useState} from "react";
 import {Mic,Pause,Play,Square,Trash2,Send,Lock} from "lucide-react";
 import {VoiceRecorderController,initialVoiceState} from "@/lib/voice-recorder";
 import styles from "./voice-note-composer.module.css";
-type Props={scopeKey:string;disabled?:boolean;onSend:(file:File,scopeKey:string)=>Promise<void>};
+type Props={scopeKey:string;disabled?:boolean;onSend:(file:File,scopeKey:string)=>Promise<void>;onRecordingChange?:(scopeKey:string,recording:boolean)=>void};
 const time=(ms:number)=>{const seconds=Math.floor(ms/1000);return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")};
-export default function VoiceNoteComposer({scopeKey,disabled,onSend}:Props){
+export default function VoiceNoteComposer({scopeKey,disabled,onSend,onRecordingChange}:Props){
  const [state,setState]=useState(initialVoiceState);
  const [locked,setLocked]=useState(false);const [speed,setSpeed]=useState(1);
  const controller=useRef<VoiceRecorderController|null>(null);
@@ -14,6 +14,7 @@ export default function VoiceNoteComposer({scopeKey,disabled,onSend}:Props){
  useEffect(()=>{const c=new VoiceRecorderController(setState);controller.current=c;setState(initialVoiceState);setLocked(false);return()=>{pointer.current=null;controller.current=null;c.dispose()}},[scopeKey]);
  useEffect(()=>{if(audio.current)audio.current.playbackRate=speed},[speed,state.url]);
  useEffect(()=>{if(state.phase==="idle"||state.phase==="preview")setLocked(false)},[state.phase]);
+ useEffect(()=>{onRecordingChange?.(scopeKey,state.phase==="recording");return()=>onRecordingChange?.(scopeKey,false)},[scopeKey,state.phase,onRecordingChange]);
  const discard=()=>{pointer.current=null;controller.current?.discard();setLocked(false)};
  const recording=state.phase==="recording"||state.phase==="paused"||state.phase==="requesting";
  return <div className={styles.root}>

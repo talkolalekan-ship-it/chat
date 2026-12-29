@@ -1,0 +1,18 @@
+/* Direct-peer activity uses actual expiring metadata. Reduced motion retains the text. */
+.chat-workspace .peer-activity{display:inline-flex;align-items:center;gap:4px;color:var(--green);font-weight:700}
+.chat-workspace .activity-dots{display:inline-flex;gap:2px;align-items:center}
+.chat-workspace .activity-dots i{display:block;width:4px;height:4px;border-radius:50%;background:currentColor;animation:chat73-activity-dot 1.2s infinite ease-in-out}
+.chat-workspace .activity-dots i:nth-child(2){animation-delay:.15s}.chat-workspace .activity-dots i:nth-child(3){animation-delay:.3s}
+@keyframes chat73-activity-dot{0%,60%,100%{opacity:.55;transform:translateY(0)}30%{opacity:1;transform:translateY(-2px)}}
+@media(prefers-reduced-motion:reduce){.chat-workspace .activity-dots i{animation:none;opacity:1}}
+.chat-workspace .queue-status{display:flex;align-items:center;gap:4px}.chat-workspace .queued-message{opacity:1}
+.chat-workspace.dashboard-shell.theme-dark{--ink:#f3fff7;--muted:#c5d8cd;--green:#a4f1c5;--line:#527062;--focus:#a4f1c5}
+.chat-workspace.theme-dark .dashboard-footer.bibatech-credit{color:var(--muted)}
+.chat-workspace.theme-dark .message-sheet-error{color:#ffadad}
+.chat-workspace.theme-dark .message-ticks{color:#b9cfc4}
+.chat-workspace.theme-dark .message-ticks.seen{color:#8bd9ff}
+.chat-workspace.theme-dark .composer .voice-button.recording{color:#ffd0d0;background:#632d36}
+.chat-workspace.theme-dark :is(.composer input,.dashboard-search input,.message-search input)::placeholder{color:var(--muted);opacity:1}
+.chat-workspace.theme-dark :is(button,a,input,textarea,select,summary):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.chat-workspace.theme-dark .queued-message small{color:var(--muted)}
+@media(prefers-contrast:more){.chat-workspace .bubble,.chat-workspace .feature-card,.chat-workspace .person.selected{border:1px solid var(--muted)}.chat-workspace :is(button,a,input):focus-visible{outline-width:3px}}

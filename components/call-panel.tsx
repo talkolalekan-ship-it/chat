@@ -7,6 +7,7 @@ import { acknowledgeIncomingCall, getIncomingCalls, getCallSignals, getCallIceSe
 import { CALL_RING_TIMEOUT_MS } from "@/lib/call-settings";
 import { canTransition, connectionAction, connectedTime } from "@/lib/call-media.mjs";
 import styles from "./call-panel.module.css";
+import {playCallTone} from "@/lib/call-ringtone";
 
 type Kind = "audio" | "video";
 type Person = { id: string; name: string };
@@ -121,7 +122,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     if (call.id !== null) ignored.current.add(call.id);
     release(call);
     if (notice) setError(notice);
-    if (call.id !== null) void updateCallStatus(call.id, status).catch(() => undefined);
+    if (call.id !== null) void updateCallStatus(call.id, status).then(()=>window.dispatchEvent(new Event("chat-call-history-changed"))).catch(() => undefined);
   }, [release]);
 
   const dismissIncoming = useCallback((id: number) => {
@@ -227,6 +228,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     events?.addEventListener("call", onEvent);
     events?.addEventListener("ready", onEvent);
     window.addEventListener("focus", onEvent);
+    window.addEventListener("online", onEvent);
     void refreshIncoming();
     const timer = setInterval(() => void refreshIncoming(), events ? 8000 : 4500);
     return () => {
@@ -234,6 +236,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
       events?.removeEventListener("call", onEvent);
       events?.removeEventListener("ready", onEvent);
       window.removeEventListener("focus", onEvent);
+      window.removeEventListener("online", onEvent);
       clearInterval(timer);
     };
   }, [events, pollSignals, refreshIncoming]);
@@ -269,23 +272,10 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
         stop = () => audio.pause();
       } else {
         const context = new AudioContext();
-        const pattern = selected === "soft" ? [523, 659] : selected === "digital" ? [880, 660, 880] : [660, 880, 660];
-        const play = () => pattern.forEach((frequency, i) => {
-          const tone = context.createOscillator();
-          const gain = context.createGain();
-          const time = context.currentTime + i * .22;
-          tone.frequency.value = frequency;
-          tone.connect(gain);
-          gain.connect(context.destination);
-          gain.gain.setValueAtTime(.0001, time);
-          gain.gain.exponentialRampToValueAtTime(.1, time + .03);
-          gain.gain.exponentialRampToValueAtTime(.0001, time + .17);
-          tone.start(time);
-          tone.stop(time + .19);
-          tone.onended = () => { tone.disconnect(); gain.disconnect(); };
-        });
+        const play=()=>playCallTone(context,selected);
+        void context.resume().catch(()=>undefined);
         play();
-        const pulse = setInterval(() => { if (context.state === "running") play(); }, 2200);
+        const pulse=setInterval(()=>{if(context.state==="running")play()},2400);
         stop = () => { clearInterval(pulse); void context.close().catch(() => undefined); };
       }
     } catch {
@@ -293,6 +283,19 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
     }
     return () => { clearTimeout(timer); stop?.(); };
   }, [dismissIncoming, incoming, view]);
+
+  // Quiet ring-back only once the other app has actually acknowledged ringing.
+  useEffect(()=>{
+    if(view?.phase!=="ringing")return;
+    let context:AudioContext|undefined;let timer:ReturnType<typeof setInterval>|undefined;
+    try{
+      context=new AudioContext();const ctx=context;
+      void ctx.resume().catch(()=>undefined);
+      playCallTone(ctx,"ringback");
+      timer=setInterval(()=>{if(ctx.state==="running")playCallTone(ctx,"ringback")},2600);
+    }catch{/* Browser autoplay may be unavailable. */}
+    return()=>{clearInterval(timer);if(context)void context.close().catch(()=>undefined)};
+  },[view?.phase]);
 
   useEffect(() => {
     if (localVideo.current) localVideo.current.srcObject = sharePreview || local;
@@ -357,7 +360,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
         if (call.establishedAt) phase(call, "reconnecting");
         if (!call.connectionTimer) call.connectionTimer = setTimeout(() => {
           finish(call, "ended", "The connection dropped. Try calling again.");
-        }, 10000);
+        }, 20000);
       }
     };
     return pc;
@@ -399,6 +402,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
         return;
       }
       call.id = id;
+      window.dispatchEvent(new Event("chat-call-history-changed"));
       const pc = await createPeer(call, stream);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -422,6 +426,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
       const stream = await getMedia(call, kind);
       await createPeer(call, stream);
       const result = await updateCallStatus(item.id, "accepted");
+      window.dispatchEvent(new Event("chat-call-history-changed"));
       if (!result.ok) throw new Error(result.error || "This call cannot be answered.");
       if (current.current !== call) return;
       phase(call, "connecting");
@@ -434,7 +439,7 @@ export default function CallPanel({ partnerId, partnerName, headerTarget, action
 
   function decline(item: Incoming) {
     dismissIncoming(item.id);
-    void updateCallStatus(item.id, "rejected").catch(() => setError("Couldn’t decline this call."));
+    void updateCallStatus(item.id, "rejected").then(()=>window.dispatchEvent(new Event("chat-call-history-changed"))).catch(() => setError("Couldn’t decline this call."));
   }
   function toggleMute() {
     if (!current.current?.local) return;
