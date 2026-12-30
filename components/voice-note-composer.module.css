@@ -2,3 +2,4 @@
 .panel .labeled,.panel .send{gap:6px;border-radius:12px;padding:9px 12px;font-weight:700;font-size:12px}.panel .send{background:var(--green,#076849);color:white;border-color:transparent}.panel .labeled{color:#b91c1c}.panel .time{font-size:13px}
 :global(.theme-dark) .panel .send{color:#102820}
 :global(.theme-dark) .panel .labeled{color:#ffadad}
+@media(max-width:720px){.panel,.error{position:fixed;left:10px;right:10px;bottom:auto;top:18%;width:auto;max-width:340px;margin-inline:auto;max-height:60dvh;overflow:auto}.panel+.error{bottom:auto;top:10%}}

@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from "react";
 import {BellOff,Star,Shield,Users,Image as ImageIcon,FileText,Link as LinkIcon,Ban} from "lucide-react";
 import AttachmentViewer from "./attachment-viewer";
+import {SharedBusinessProfile} from "./business-tools";
 import {getContactChatPreferences,setContactChatPreference,getSharedContactItems,getMutualContactGroups} from "@/app/actions/contact-profile";
 import {safeSharedLinks,type SharedKind,type SharedItem,type ChatPreference} from "@/lib/contact-details-sql";
 import styles from "./contact-details-sections.module.css";
@@ -29,6 +30,7 @@ export default function ContactDetailsSections({accountId,partnerId,onPreference
   finally{if(active.current)setPrefBusy(false)}
  }
  return <div className={styles.details}>
+ <SharedBusinessProfile key={partnerId} accountId={accountId} partnerId={partnerId}/>
  <section className={styles.card}><h3>Media, links and documents</h3><div className={styles.tabs}>{sections.map(({id,title,Icon})=><button className={styles.tab} type="button" key={id} aria-pressed={kind===id} onClick={()=>setKind(id)}><Icon size={18}/>{title}</button>)}</div>
  {busy&&!items.length?<p role="status">Loading shared {kind}…</p>:error?<p role="alert">{error} <button type="button" onClick={()=>void load(false)}>Retry</button></p>:!items.length?<p>No shared {kind} yet.</p>:<div className={styles.items}>{items.map(item=><div className={styles.item} key={item.id}><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time>{kind==="links"?safeSharedLinks(item.body).map(link=><a key={link} href={link} target="_blank" rel="noopener noreferrer" className={styles.link}>{link}</a>):item.attachmentUrl?<AttachmentViewer url={item.attachmentUrl} name={item.attachmentName} mimeType={item.attachmentType}/>:null}</div>)}</div>}{more&&<button className={styles.control} type="button" disabled={busy} onClick={()=>void load(true)}>{busy?"Loading…":"Load earlier items"}</button>}</section>
  <section className={styles.card}><h3>Chat preferences</h3><button type="button" className={styles.control} aria-pressed={prefs?.muted??false} disabled={prefBusy||!prefs} onClick={()=>void preference("muted")}><BellOff size={18}/>{prefs?.muted?"Unmute message notifications":"Mute message notifications"}</button>

@@ -1,7 +1,7 @@
 /* Product interface. Rules are scoped to this app’s workspace and sign-in. */
 .chat-workspace.dashboard-shell {
  --surface:#fff; --rail:#f4f6f5; --panel:#f7f9f8; --paper:#efeae1;
- --ink:#14251e; --muted:#566960; --line:#e3eae6; --green:#076849;
+ --danger-text:#b42318; --ink:#14251e; --muted:#566960; --line:#e3eae6; --green:#076849;
  --tint:#e2f4ea; --select:#edf6f0; --focus:#087a54; --bubble-out:#d9f8d1;
  --rail-width:77px;
  width:100%;max-width:1720px;
@@ -10,7 +10,7 @@
 }
 .chat-workspace.theme-dark {
  color-scheme:dark; --surface:#101c17; --rail:#13221a; --panel:#192921; --paper:#17251d;
- --ink:#ecf7ef; --muted:#a8bdb0; --line:#2b3e32; --green:#8ce0ac;
+ --danger-text:#ffadad; --ink:#ecf7ef; --muted:#a8bdb0; --line:#2b3e32; --green:#8ce0ac;
  --tint:#223c2d; --select:#23372b; --focus:#8fe3b0; --bubble-out:#244a33;
 }
 .chat-workspace :is(button,a,input,summary):focus-visible,.auth-redesign :is(button,a,input):focus-visible{
@@ -418,3 +418,25 @@
 .phone-local span{font-weight:750;white-space:nowrap}.phone-number-field .phone-local input{border:0;flex:1}
 .contact-add{align-items:flex-end!important}.contact-add .phone-number-field{flex:1}.phone-country-search input{font-size:.84rem}
 .auth-recovery summary{font-size:.85rem;cursor:pointer}.auth-recovery button{margin-top:10px;width:100%}
+/* Give the message field its own generous row on compact screens. Keep the
+   composer in the shrunken visual viewport when the mobile keyboard opens. */
+.chat-workspace .composer{display:grid;grid-template-columns:minmax(0,1fr) 46px;gap:6px 9px;padding:8px 12px max(8px,env(safe-area-inset-bottom));align-items:end;min-width:0;position:relative;overflow:visible}
+.chat-workspace .composer .reply-preview{grid-column:1/-1;min-width:0;overflow-wrap:anywhere}
+.chat-workspace .composer-tools{grid-column:1/-1;display:flex;gap:5px;align-items:center;min-width:0;justify-content:flex-start;padding:0 1px}
+.chat-workspace .composer-tools>*{flex:none}
+.chat-workspace .composer-tools :is(button[class*="camera"],.attach-button,.voice-button,.emoji-trigger,.sticker-trigger){width:44px;height:40px;min-width:44px}
+.chat-workspace .composer textarea.composer-message{display:block;grid-column:1;min-width:0;width:100%;min-height:46px;max-height:112px;padding:11px 14px;resize:none;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:15px;color:var(--ink);caret-color:var(--green);font:400 16px/1.4 system-ui,-apple-system,sans-serif;outline-offset:2px}
+.chat-workspace .composer textarea.composer-message::placeholder{color:var(--muted)}
+.chat-workspace .composer textarea.composer-message:focus-visible{outline:2px solid var(--focus)}
+.chat-workspace .composer>button:last-child{grid-column:2;width:46px;min-width:46px;height:46px}
+.chat-workspace .composer-tools .emoji-popover,.chat-workspace .composer-tools .sticker-popover{left:0;right:auto}
+@media(min-width:1100px){.chat-workspace .composer{grid-template-columns:auto minmax(0,1fr) 46px;align-items:center}.chat-workspace .composer-tools{grid-column:1}.chat-workspace .composer textarea.composer-message{grid-column:2}.chat-workspace .composer>button:last-child{grid-column:3}}
+@media(max-width:720px){
+ .chat-workspace.dashboard-shell:has(.chat-head) .conversation{inset:var(--chat-viewport-top,0px) 0 auto;max-height:var(--chat-viewport-height,100dvh);height:var(--chat-viewport-height,100dvh);min-height:0;overflow:hidden;z-index:35}
+ .chat-workspace .messages{min-height:0;overscroll-behavior:contain}
+ .chat-workspace .composer{padding:6px 9px max(7px,env(safe-area-inset-bottom));gap:5px 8px;z-index:4}
+ .chat-workspace .composer-tools{justify-content:space-between;gap:1px}
+ .chat-workspace .composer-tools .emoji-popover,.chat-workspace .composer-tools .sticker-popover{position:fixed;left:10px;right:10px;bottom:auto;top:30%;width:auto;max-width:320px;max-height:45dvh;overflow:auto;margin-inline:auto}
+ .chat-workspace .composer textarea.composer-message{max-height:88px}
+}
+@media(max-width:320px){.chat-workspace .composer-tools :is(button[class*="camera"],.attach-button,.voice-button,.emoji-trigger,.sticker-trigger){min-width:40px;width:40px}}

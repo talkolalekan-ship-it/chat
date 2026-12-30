@@ -80,3 +80,22 @@ test("mock image response accepts raster bytes and refuses URLs, scripts, and ov
   assert.equal(imageData({ data: [{ b64_json: btoa("<svg></svg>") }] }), null);
   assert.equal(await readImagePayload(stream("x".repeat(limits.base64Characters + 8_001), 100_000)), null);
 });
+
+test("Groq is independently gated, text-only, and cannot call xAI",async()=>{
+ const env={CHAT_AI_ENABLED:"true",CHAT_AI_PROVIDER:"groq",CHAT_AI_GROQ_FREE_APPROVED:"true",GROQ_API_KEY:"synthetic-only",CHAT_AI_IMAGES_ENABLED:"true"};
+ assert.equal(getChatAiConfig({...env,CHAT_AI_GROQ_FREE_APPROVED:"false"}),null);
+ assert.equal(getChatAiConfig({...env,CHAT_AI_MODEL:"grok-4.7"}),null);
+ const config=getChatAiConfig(env);
+ assert.equal(config.provider,"groq");
+ assert.equal(config.image,null);
+ const req=providerRequest(config,parseInput({prompt:"Hello"}));
+ assert.equal(req.url,"https://api.groq.com/openai/v1/chat/completions");
+ assert.equal(req.body.model,"openai/gpt-oss-20b");
+ assert.equal(req.body.max_completion_tokens,1000);
+ assert.equal(req.body.include_reasoning,false);
+ assert.equal(req.body.messages[1].content,"Hello");
+ assert.throws(()=>providerRequest(config,parseInput({mode:"image",prompt:"Hello"})),/disabled/);
+ let result="";
+ for await(const delta of textEvents(stream('data: {"choices":[{"delta":{"reasoning":"private"}}]}\n\ndata: {"choices":[{"delta":{"content":"Hi 🌍"}}]}\n\ndata: [DONE]\n\n',3),"groq"))result+=delta;
+ assert.equal(result,"Hi 🌍");
+});

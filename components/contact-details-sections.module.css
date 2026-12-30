@@ -7,7 +7,7 @@
 .tab,.control,.block{border:1px solid var(--line,#dcebe2);border-radius:10px;background:var(--panel,#f4f8f5);color:var(--ink,#182923);padding:8px;display:flex;gap:7px;align-items:center;font-size:13px;min-height:42px}
 .tab{flex-direction:column;justify-content:center;font-size:11px}
 .tab[aria-pressed=true],.control[aria-pressed=true]{background:var(--tint,#e1f2e7);color:var(--green,#087351);border-color:var(--green,#087351)}
-.block{color:#b42318;background:var(--surface,#fff)}
+.block{color:var(--danger-text,#b42318);background:var(--surface,#fff)}
 .items{max-height:285px;overflow:auto;display:grid;gap:8px}
 .item{display:grid;gap:4px;border-bottom:1px solid var(--line,#dcebe2);padding-bottom:6px;min-width:0}
 .link{color:var(--green,#087351);font-size:13px;overflow-wrap:anywhere;text-decoration:underline}
