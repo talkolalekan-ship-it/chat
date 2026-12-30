@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {chatViewportSize} from '../lib/chat-viewport.ts';
+test('follows keyboard-reduced viewport and iOS panning, not pinch zoom',()=>{assert.deepEqual(chatViewportSize({height:402.4,offsetTop:82.7,scale:1}),{height:402,top:83});assert.deepEqual(chatViewportSize({height:800,offsetTop:-4,scale:1}),{height:800,top:0});assert.equal(chatViewportSize({height:200,offsetTop:100,scale:1.5}),null);assert.equal(chatViewportSize({height:0,offsetTop:0,scale:1}),null);assert.equal(chatViewportSize(null),null);});

@@ -45,10 +45,10 @@ export default function ContactProfileControl({accountId,partnerId,name,image,on
   <dialog ref={dialog} aria-labelledby={heading} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===e.currentTarget)close()}} style={{width:"min(calc(100vw - 32px), 440px)",margin:"auto",border:"1px solid #d9e9e1",borderRadius:24,padding:0,background:"var(--surface,#fff)",color:"var(--ink,#182923)",boxShadow:"0 16px 64px #113b3040",maxHeight:"calc(100dvh - 40px)",overflow:"auto"}}>
    <div style={{padding:"22px 22px 25px",position:"relative",background:"var(--surface,#fff)"}}>
     <button type="button" onClick={close} aria-label="Close profile" style={{...iconStyle,position:"absolute",right:14,top:14,width:36,height:36}}><X size={19}/></button>
-    <p style={{fontSize:12,letterSpacing:1.1,color:"var(--muted,#477361)",fontWeight:700,margin:"0 0 22px"}}>CONTACT INFO</p>
+    <h2 id={heading} style={{fontSize:12,letterSpacing:1.1,color:"var(--muted,#477361)",fontWeight:700,margin:"0 0 22px"}}>CONTACT INFO</h2>
     {loading?<p role="status">Loading profile…</p>:profile?<div style={{textAlign:"center",display:"grid",justifyItems:"center",gap:12}}>
      {shownImage?<button type="button" onClick={()=>setPhotoLarge(v=>!v)} title={photoLarge?"Shrink photo":"View profile photo"} aria-label={photoLarge?"Shrink profile photo":"Enlarge profile photo"} aria-pressed={photoLarge} style={{border:0,background:"transparent",padding:0,maxWidth:"100%"}}><img src={shownImage} referrerPolicy="no-referrer" alt={`${profile.name}'s profile photo`} style={{width:photoLarge?"min(100%, 300px)":110,height:photoLarge?"auto":110,maxHeight:320,objectFit:photoLarge?"contain":"cover",borderRadius:photoLarge?16:"50%",boxShadow:"0 9px 28px #22594332",display:"block"}}/></button>:<div className="avatar" style={{width:110,height:110,fontSize:44}} aria-label="No profile photo">{profile.name.slice(0,1).toUpperCase()}</div>}
-     <h2 id={heading} style={{fontSize:23,lineHeight:1.3,margin:0,overflowWrap:"anywhere"}}>{profile.name}</h2>
+     <h3 style={{fontSize:23,lineHeight:1.3,margin:0,overflowWrap:"anywhere"}}>{profile.name}</h3>
      <div style={{width:"100%",textAlign:"left",border:"1px solid var(--line,#dcebe2)",borderRadius:14,padding:14,display:"grid",gap:6,overflowWrap:"anywhere"}}>
       <span style={{fontSize:12,fontWeight:700,color:"var(--muted,#4d7261)",display:"flex",gap:6,alignItems:"center"}}><Phone size={15}/> Phone number</span>
       <strong style={{fontSize:15}}>{profile.phoneNumber||"Not shared with you"}</strong>
@@ -58,8 +58,8 @@ export default function ContactProfileControl({accountId,partnerId,name,image,on
      </div>
      {profile.added?<p role="status" style={{fontSize:14,color:"var(--green,#137649)",margin:0}}>Saved in your contacts</p>:<button type="button" disabled={saving} onClick={()=>void save()} style={{...actionStyle,width:"100%"}}><Plus size={18}/>{saving?"Adding…":"Add to contacts"}</button>}
      {opened&&<ContactDetailsSections key={partnerId} accountId={accountId} partnerId={partnerId} onPreference={onPreference} onBlock={onBlock?()=>{close();onBlock()}:undefined}/>}
-    </div>:<div><h2 id={heading}>Contact info</h2><button type="button" style={actionStyle} onClick={()=>void load()}>Try again</button></div>}
-    {error?<p role="alert" style={{color:"#b42318",fontSize:14}}>{error}</p>:null}
+    </div>:<div><button type="button" style={actionStyle} onClick={()=>void load()}>Try again</button></div>}
+    {error?<p role="alert" style={{color:"var(--danger-text,#b42318)",fontSize:14}}>{error}</p>:null}
    </div>
   </dialog>
  </>;

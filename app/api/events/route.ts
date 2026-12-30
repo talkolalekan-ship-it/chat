@@ -26,9 +26,23 @@ export async function GET(request: Request) {
   }
   const encoder = new TextEncoder();
   let timer: ReturnType<typeof setInterval> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        if (timer) clearInterval(timer);
+        if (deadline) clearTimeout(deadline);
+        request.signal.removeEventListener("abort",finish);
+        try { controller.close(); } catch {}
+      };
+      if (request.signal.aborted) { finish(); return; }
+      request.signal.addEventListener("abort", finish, { once: true });
+      // Close cleanly before the host's 300-second function cap. EventSource
+      // reconnects automatically and the ready event refreshes missed updates.
+      deadline = setTimeout(finish, 240_000);
       const emit = (value: string) => { if (!closed) controller.enqueue(encoder.encode(value)); };
       emit("event: ready\ndata: connected\n\n");
       let checking = false;
@@ -70,13 +84,9 @@ export async function GET(request: Request) {
           emit("event: service-error\ndata: retrying\n\n");
         } finally { checking = false; }
       }, 1500);
-      request.signal.addEventListener("abort", () => {
-        closed = true;
-        if (timer) clearInterval(timer);
-        try { controller.close(); } catch {}
-      }, { once: true });
+
     },
-    cancel() { closed = true; if (timer) clearInterval(timer); }
+    cancel() { closed = true; if (timer) clearInterval(timer); if(deadline) clearTimeout(deadline); }
   });
   return new Response(stream, { headers: {
     "Content-Type": "text/event-stream; charset=utf-8",

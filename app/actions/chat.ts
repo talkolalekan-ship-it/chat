@@ -1,4 +1,5 @@
 "use server";
+import {attachmentFilePolicy} from "@/lib/attachment-policy";
 import {receivedActivity} from "@/lib/peer-activity";
 import { normalizePhone } from "@/lib/phone";
 import { createHmac } from "node:crypto";
@@ -281,7 +282,9 @@ export async function sendAttachment(input:{recipientId?:string;groupId?:number;
   try{parsed=new URL(input.url)}catch{return {ok:false,error:"Invalid media URL."}}
   if(!cloudName||parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com"||!parsed.pathname.startsWith(`/${cloudName}/`))return {ok:false,error:"Media URL is not trusted."};
   if(!Number.isInteger(input.size)||input.size<1||input.size>25*1024*1024)return {ok:false,error:"Files must be 25 MB or smaller."};
-  if(!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|webm|ogg)|application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document|vnd\.ms-excel|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument\.presentationml\.presentation|zip)|text\/(plain|csv))$/.test(input.mimeType))return {ok:false,error:"Supported files: images, videos, audio, PDF, Word, Excel, PowerPoint, TXT, CSV and ZIP."};
+  const policy=attachmentFilePolicy(input.mimeType,input.name,input.size);
+  if(!policy)return {ok:false,error:"Choose a supported photo, video, audio, PDF, Office document, TXT or CSV."};
+  if(policy.mimeType!==input.mimeType)return {ok:false,error:"Invalid file metadata."};
   const name=input.name.trim().slice(0,180);
   if(!name)return {ok:false,error:"File name is required."};
   const caption=(input.caption||"").trim().slice(0,1000);

@@ -1,0 +1,24 @@
+.heading {margin:1.2rem 0 .4rem}
+.checkbox{display:flex!important;align-items:center;gap:.75rem}
+.checkbox input{width:18px!important;height:18px;flex:none;accent-color:#168358}
+.reply{border:1px solid var(--line,#c5dcd0);border-radius:13px;padding:14px;display:grid;gap:10px;min-width:0}
+.reply legend{padding:0 8px;font-weight:700}
+.labels{list-style:none;padding:0;display:grid;gap:8px}
+.labels li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px;border:1px solid var(--line,#c5dcd0);border-radius:10px;overflow-wrap:anywhere}
+.labels span{font-size:.85rem;text-align:right}
+.profile{width:100%;text-align:left;background:var(--surface,#fff);color:var(--ink,#182923);border:1px solid var(--line,#c5dcd0);border-radius:14px;padding:14px;display:grid;gap:6px;overflow-wrap:anywhere}
+.profile p{margin:0;white-space:pre-wrap}
+.eyebrow{font-size:12px;font-weight:800;letter-spacing:.06em;color:var(--muted,#477361)}
+.dialog{margin:auto;width:min(calc(100vw - 28px),440px);max-height:calc(100dvh - 32px);overflow:auto;padding:0;border:1px solid var(--line,#c5dcd0);border-radius:20px;background:var(--surface,#fff);color:var(--ink,#182923);box-shadow:0 18px 64px #10251b55}
+.dialog::backdrop{background:#081a136b}
+.content{padding:20px;display:grid;gap:12px}
+.content p{margin:0;overflow-wrap:anywhere}
+.dialogHeading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dialogHeading h2,.content h3{margin:0}
+.dialogHeading button{background:transparent;color:inherit;border:1px solid var(--line,#c5dcd0);border-radius:10px;min-width:40px;min-height:40px;font-size:24px}
+.content label{display:grid;gap:5px;font-weight:700}
+.content select{width:100%;min-height:44px;padding:9px;border:1px solid var(--line,#c5dcd0);border-radius:10px;background:var(--surface,#fff);color:inherit}
+.quick{display:grid;text-align:left;gap:5px;min-height:44px;border:1px solid var(--line,#c5dcd0);border-radius:12px;padding:12px;background:var(--surface,#fff);color:inherit;overflow-wrap:anywhere}
+.quick small{white-space:pre-wrap;max-height:6em;overflow:auto}
+.quick span{font-size:.85rem;font-weight:800}
+.dialog button:focus-visible,.dialog select:focus-visible{outline:3px solid #299e78;outline-offset:2px}
